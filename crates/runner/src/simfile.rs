@@ -73,6 +73,14 @@ pub fn world(dir: &Path, save: &[u8]) -> Result<World, String> {
         conditions: std::sync::Arc::new(dune_rec::hand::world::Conditions { base: 0, bytes: resource(dir, &exe, 0xbc)? }),
         cells,
     };
+    // The extras start as the game's data segment has them at load (the
+    // save keeps none of them); the tables computed below replace theirs.
+    for &(at, n) in EXTRAS.iter() {
+        for k in 0..n {
+            let v = exe.image.get(Exe::DS + (at + k) as usize).copied().unwrap_or(0);
+            w.set_byte(at + k, v);
+        }
+    }
     let lat = resource(dir, &exe, 0xba)?;
     for k in 0..0x18cu16 {
         let (a, b) = (*lat.get(2 * k as usize).unwrap_or(&0), *lat.get(2 * k as usize + 1).unwrap_or(&0));

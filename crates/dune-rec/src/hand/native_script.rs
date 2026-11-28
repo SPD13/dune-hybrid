@@ -959,3 +959,16 @@ pub fn order_shown_check(w: &mut World, job: u8) -> Option<()> {
 pub fn start_speaker_pub(w: &mut World, talker: u16) {
     start_speaker(w, talker)
 }
+
+/// `loc_09f31` then `loc_09f8b`: the speaker's sentence `k` (the list
+/// ([47BEh] & F8h) + `k` of the table at DS:AA76h) said in mode 20h.
+/// Whether it said a line.
+pub fn speaker_sentence(w: &mut World, k: u16) -> Option<bool> {
+    let list = w.word(0xaa76u16.wrapping_add(((w.word(0x47be) & 0xf8) + k) << 1));
+    text_setup(w)?;
+    let mode = w.word(conv::MODE);
+    w.set_byte(conv::MODE, 0x20);
+    let said = say_entry(w, list)?;
+    w.set_word(conv::MODE, mode);
+    Some(said)
+}

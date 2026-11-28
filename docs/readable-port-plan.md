@@ -1986,6 +1986,40 @@ night attack arriving at a Harkonnen place, the scene on the way. From
 the day 23 save eight of twelve places end the game on arrival (their
 Harkonnen troops), the other four take the player in.
 
+The arrival also sets the place up as the panel `loc_02eb2` does
+(`loc_02ec9`): the place noted ([47E6h], [11EDh], [11EFh]) and, unless
+on the way, `loc_03090`: the dialogue reset, the visitors placed
+(`loc_03127`: characters 0Ch..0Fh away, each troop of the place marked
+in the room of its kind, `loc_0316e`: a Harkonnen one as the leader 0Ch,
+one not yours as the troop told about 0Eh ([4756h]), yours in the slots
+of 0Fh (4758h); in a palace the smuggler visited, `loc_02318`; the place
+described), then the present bits [12h] and the first speaker. Checked
+at their entries: `loc_03127` and `loc_03090` 108 of 108 each in the
+suite. The visitors' slots (4756h..476Ch) are world extras; the
+simulator's loader now starts every extra from the EXE's data segment
+(the dialogue hook F66h among them) before its computed tables.
+
+`room R` walks to room R of the place (`ui_click_move_room` at a place;
+the exits' table at 13C4h is not in the world, so the script names the
+room): a first visit noted, the talk's reason 1, the people of the room
+left have their say (`loc_036d3`, each `loc_03520`; an entry may stop
+the move), then reason 5 and the room entered (`loc_0405a`). The
+game's autosaves on the way are not modelled.
+
+`ask PERSON` presses the talk's button for a person here (`loc_090bd`'s
+choice): out of the party asked to come (`loc_095e2`: allowed, the
+person's sentence 5 (`loc_09f31`), whose entries may refuse; then the
+party's bit 40h, its time stamped, [10h]); in it asked to leave
+(`loc_09533`, sentence 6; Stilgar's case in phase 5Dh, `loc_01e01`);
+the troop told about asked to join (`loc_095c1`: the talk's reason 2
+with the spice at 1000 and the charisma's quarter margin, then as to
+come; it joins, `loc_066ce`, the place's people listed again, troop
+8E0h's motivation and [36h] 18h up, [476Ch]). The Harkonnen leader's
+button (`loc_09584`) is not modelled. The button handlers are not
+ported (the interpreter runs them): checked through their parts. From
+the day 0 save, travelling to place 218h, room 2, `ask 14`: troop 967h
+joins; at 234h troop 8E0h's leader refuses.
+
 ## Tools in place
 
 | Tool | What it checks |

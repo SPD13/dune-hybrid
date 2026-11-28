@@ -15,6 +15,13 @@
 //!   of its place's spare equipment (`loc_077d7`);
 //! - `travel PLACE`: the player goes to the place record PLACE (hex) and
 //!   arrives there at once (`hand/native_travel.rs`);
+//! - `ask PERSON`: the player talks to the person PERSON (its number)
+//!   here and presses the talk's button (`loc_090bd`'s choice): one out of
+//!   the party asked to come (`loc_095e2`), one in it to leave
+//!   (`loc_09533`), the troop told about (0Eh) to join (`loc_095c1`);
+//!   the person's sentence 5 or 6 may refuse;
+//! - `room R`: the player walks to room R of the place (its people have
+//!   their say first, and may stop it);
 //! - `buy`: from the smuggler met (character 0Dh's), the next item it
 //!   has offered (`loc_02388`) and bought on credit (`loc_023e6`), into
 //!   the player's place's equipment (the script vouches for the visit).
@@ -35,6 +42,8 @@ pub enum Action {
     Buy,
     Equip(u8, u16),
     Travel(u16),
+    Ask(u8),
+    Room(u8),
 }
 
 /// A script's line: on day `day` (counted from 0, the time / 16), `action`.
@@ -63,8 +72,10 @@ pub fn parse(text: &str) -> Result<Vec<Timed>, String> {
             (Some("recruit"), 3) => Action::Recruit(num(f[2])? as u8),
             (Some("buy"), 2) => Action::Buy,
             (Some("equip"), 4) => Action::Equip(num(f[2])? as u8, num(f[3])?),
+            (Some("ask"), 3) => Action::Ask(num(f[2])? as u8),
+            (Some("room"), 3) => Action::Room(num(f[2])? as u8),
             (Some("travel"), 3) => Action::Travel(u16::from_str_radix(f[2], 16).map_err(|_| err("a place (hex)"))?),
-            _ => return Err(err("an action (ship, job, go, recruit, buy, equip, travel)")),
+            _ => return Err(err("an action (ship, job, go, recruit, buy, equip, travel, ask, room)")),
         };
         out.push(Timed { day, action });
     }
@@ -83,6 +94,8 @@ pub fn act(w: &mut World, a: &Action) -> Option<()> {
         Action::Recruit(n) => troop_joins(w, super::native_troops::troop_number(n)),
         Action::Equip(n, kind) => take_equipment(w, super::native_troops::troop_number(n), kind).map(|_| ()),
         Action::Travel(p) => super::native_travel::travel(w, p),
+        Action::Ask(n) => ask(w, n as u16),
+        Action::Room(r) => super::native_travel::move_room(w, r),
         Action::Buy => {
             if open_deal(w)? {
                 buy_on_credit(w);
@@ -279,4 +292,152 @@ pub fn take_equipment_check(w: &mut World, kind: u16) -> Option<()> {
     }
     let t = super::native_troops::troop_number(w.byte(g::SHOWN_TROOP));
     take_equipment(w, t, kind).map(|_| ())
+}
+
+/// The talk opened with the person `n` here (its present bit, or for the
+/// troop told about its troop), then its button: `loc_090bd`'s choice of
+/// handler. The Harkonnen leader's (`loc_09584`) and the others' (5A03h)
+/// are not modelled.
+pub fn ask(w: &mut World, n: u16) -> Option<()> {
+    let si = g::CHARACTERS + 0x10 * n;
+    let here = if n == 0x0e {
+        w.word(g::CHARACTER_14_TROOP) != 0 && w.word(si + 2) & 0xff == 0x80
+    } else {
+        let p = w.get::<super::progress::Progress>().present;
+        n < 16 && p & (1 << n) != 0
+    };
+    if !here {
+        return nm("asking one not here");
+    }
+    super::native_script::start_speaker_pub(w, n);
+    w.set_word(0x47c4, n);
+    let f = w.byte(si + 0x0f);
+    match n {
+        0x0e => ask_troop(w),
+        0x0c | 0x0f => nm("the leader's or a troop's talk button"),
+        _ if f & 0x80 != 0 => nm("the talk button of one who cannot come"),
+        _ if f & 0x40 != 0 => ask_to_leave(w),
+        _ => ask_to_come(w),
+    }
+}
+
+/// `loc_095c1`: the troop told about asked to join: the talk's reason
+/// [23h] 2 when the spice ([0ACh]) is 1000 up and a quarter of 64h less
+/// [29h] is above [36h], else 0; then [`ask_to_come`].
+fn ask_troop(w: &mut World) -> Option<()> {
+    let mut ah = 0;
+    if w.word(0xac) >= 0x3e8 {
+        if let Some(al) = 0x64u8.checked_sub(w.byte(0x29)) {
+            if al >> 2 > w.byte(0x36) {
+                ah = 2;
+            }
+        }
+    }
+    w.set_byte(0x23, ah);
+    ask_to_come(w)
+}
+
+/// `loc_095e2`: asked to come: allowed ([47A5h] FFh), the speaker's
+/// sentence 5 (an entry may refuse), [1Bh] one up, [23h] 0; allowed, the
+/// speaker [47A2h] comes: the troop told about joins (`loc_0961b`), any
+/// other enters the party (bit 40h, its time 0 stamped `loc_0956d`, its
+/// bit in [10h]).
+fn ask_to_come(w: &mut World) -> Option<()> {
+    w.set_byte(0x47a5, 0xff);
+    super::native_script::speaker_sentence(w, 5)?;
+    w.set_byte(0x1b, w.byte(0x1b).wrapping_add(1));
+    w.set_byte(0x23, 0);
+    if w.byte(0x47a5) != 0xff {
+        return Some(());
+    }
+    let si = w.word(0x47a2);
+    let cl = w.byte(si + 0x0e);
+    if cl == 0x0e {
+        return troop_comes(w);
+    }
+    w.set_byte(si + 0x0f, w.byte(si + 0x0f) | 0x40);
+    stamp_record_time(w, si, 0);
+    let bit = if cl & 0x1f < 16 { 1u16 << (cl & 0x1f) } else { 0 };
+    w.set_word(0x10, w.word(0x10) | bit);
+    Some(())
+}
+
+/// `loc_0961b`: the troop told about ([4756h]) joins (`loc_066ce`); the
+/// place's people listed again (`loc_03093`; the action list,
+/// `loc_02efb`, is display); troop 8E0h's motivation and [36h] 18h up;
+/// the slot talked of ([476Ch]) its slot among 4758h's (7 when none).
+/// (The talk's button and the panel's fade: display.)
+fn troop_comes(w: &mut World) -> Option<()> {
+    let si = w.word(g::CHARACTER_14_TROOP);
+    troop_joins(w, si)?;
+    let first = w.word(0x47aa);
+    super::native_travel::set_up_place(w)?;
+    w.set_word(0x47aa, first);
+    if si == 0x8e0 {
+        w.set_byte(si + 0x15, w.byte(si + 0x15).wrapping_add(0x18));
+        w.set_byte(0x36, w.byte(0x36).wrapping_add(0x18));
+    }
+    let k = (0..8u16).find(|&k| w.word(g::CHARACTER_15_TROOPS + 2 * k) == si).unwrap_or(7);
+    w.set_byte(0x476c, k as u8);
+    Some(())
+}
+
+/// `loc_09533`: asked to leave: allowed, the speaker's sentence 6, [1Bh]
+/// one up; allowed, the speaker [47A2h] leaves the party (Stilgar's
+/// (kind 7) in phase 5Dh at a place with a troop held, `loc_01e01`:
+/// [0F9h] 10h up, and its byte 0 2), its time 2 stamped, its bit off.
+fn ask_to_leave(w: &mut World) -> Option<()> {
+    w.set_byte(0x47a5, 0xff);
+    super::native_script::speaker_sentence(w, 6)?;
+    w.set_byte(0x1b, w.byte(0x1b).wrapping_add(1));
+    if w.byte(0x47a5) != 0xff {
+        return Some(());
+    }
+    let si = w.word(0x47a2);
+    if held_troop_with(w, si)? {
+        w.set_byte(0xf9, w.byte(0xf9).wrapping_add(0x10));
+    }
+    w.set_byte(si + 0x0f, w.byte(si + 0x0f) & 0xbf);
+    stamp_record_time(w, si, 2);
+    let cl = (w.byte(si + 0x0e) & 0x0f) as u32;
+    w.set_word(0x10, w.word(0x10) & 0xfffeu16.rotate_left(cl));
+    Some(())
+}
+
+/// `loc_01e01`: in phase 5Dh, for kind 7 at a place: its byte 0 set to 2,
+/// and whether a troop there is held (word 12h bit 400h).
+fn held_troop_with(w: &mut World, si: u16) -> Option<bool> {
+    use super::world::{place, troop};
+    if w.get::<super::progress::Progress>().phase != 0x5d || w.byte(si + 0x0e) != 7 {
+        return Some(false);
+    }
+    let bx = w.word(si + 2);
+    if bx & 0xff != 0x80 {
+        return Some(false);
+    }
+    w.set_byte(si, 2);
+    let p = ((bx >> 8) as u16 * place::SIZE).wrapping_add(0xe4);
+    let mut n = w.byte(p + place::FIRST_TROOP);
+    let mut k = 0;
+    while n != 0 {
+        let t = super::native_troops::troop_number(n);
+        if t + troop::SIZE > super::world::STORY_END || k > 0x100 {
+            return nm("a walk past the tables");
+        }
+        k += 1;
+        if w.word(t + troop::WORD_12) & 0x400 != 0 {
+            return Some(true);
+        }
+        n = w.byte(t + troop::NEXT);
+    }
+    Some(false)
+}
+
+/// `loc_0956d`: the record `si`'s time `bx` (word 8 + it) set to now,
+/// unless its other time (`bx` ^ 2) is less than 2 ago.
+fn stamp_record_time(w: &mut World, si: u16, bx: u16) {
+    let other = w.word(si + 8 + (bx ^ 2));
+    if w.time().wrapping_sub(other) >= 2 {
+        w.set_word(si + 8 + bx, w.time());
+    }
 }

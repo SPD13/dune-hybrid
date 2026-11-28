@@ -43,7 +43,13 @@ pub fn travel(w: &mut World, p: u16) -> Option<()> {
         w.set_byte(p + place::FLAGS, w.byte(p + place::FLAGS) | 0x10);
     }
     update_people(w)?;
-    let (dx, bx) = ((kind as u16) << 8 | 1, (n as u16) << 8 | 0x80);
+    enter_room_at(w, (kind as u16) << 8 | 1, (n as u16) << 8 | 0x80)
+}
+
+/// `loc_0405a`: the room (`dx`, `bx`) entered: the party following
+/// (`loc_040c3`), the player there, the room and the room before noted;
+/// outside the map modes the room's arrival (`loc_02dbf`).
+fn enter_room_at(w: &mut World, dx: u16, bx: u16) -> Option<()> {
     move_party_here(w, dx, bx);
     let mode = w.byte(0x46eb);
     if mode & 0x80 == 0 && dx == 0x3002 {
@@ -490,4 +496,52 @@ pub fn set_up_place_check(w: &mut World) -> Option<()> {
 }
 pub fn reset_visitors_check(w: &mut World) -> Option<()> {
     reset_visitors(w)
+}
+
+/// `ui_click_move_room` at a place, to its room `r` (the script vouches
+/// for the exit: the exits' table at 13C4h is the game's, outside the
+/// world): the talk's caller and the first time inside cleared; a first
+/// visit noted (the place's bit 10h, a sietch counted, the first time
+/// inside FFh; the game's autosave meanwhile is not modelled); the room
+/// entered noted, the talk's reason 1, the move allowed ([47A5h] FFh);
+/// the people here have their say (`loc_036d3`: the scene count 0, each
+/// `loc_03520`, the reason cleared); one of them may stop the move;
+/// else the reason 5 and the room entered (`loc_0405a`).
+pub fn move_room(w: &mut World, r: u8) -> Option<()> {
+    let pl = w.get::<PlayerAt>();
+    if pl.y & 0xff != 0x80 {
+        return nm("a room move outside a place");
+    }
+    w.set_byte(0x47a2 + 7, 0);
+    w.update::<Progress>(|t| t.first_time_inside = 0);
+    let si = w.word(g::PLACE);
+    let f = w.byte(si + place::FLAGS);
+    if f & super::game::location_flag::VISITED == 0 {
+        w.set_byte(si + place::FLAGS, f | super::game::location_flag::VISITED);
+        let dh = (pl.x >> 8) as u8;
+        w.update::<Progress>(|t| {
+            t.sietches_entered = t.sietches_entered.wrapping_add((dh < 0x20) as u8);
+            t.first_time_inside = 0xff;
+        });
+    }
+    w.update::<Progress>(|t| {
+        t.entering_room = r;
+        t.talk_reason = 1;
+    });
+    w.set_byte(0x47a5, 0xff);
+    if w.byte(g::TALK_REASON) != 0 {
+        w.set_byte(SCENE_COUNT, 0);
+        for i in 0..0x10u16 {
+            let si = g::CHARACTERS + 0x10 * i;
+            if w.word(si + 2) == pl.y && w.word(si) == pl.x {
+                scene_sentence(w, si)?;
+            }
+        }
+        w.set_byte(g::TALK_REASON, 0);
+    }
+    if w.byte(0x47a5) != 0xff {
+        return Some(());
+    }
+    w.update::<Progress>(|t| t.talk_reason = 5);
+    enter_room_at(w, pl.x & 0xff00 | r as u16, pl.y)
 }
