@@ -230,7 +230,8 @@ pub fn visit_someone(w: &mut World) -> Option<()> {
     }
     let (p, room) = found[(w.time() >> 4) as usize % found.len()];
     super::native_travel::travel(w, p)?;
-    if w.byte(g::COMM_CALLER) != 0 {
+    // Ended, or landed at a place found on the way: no more today.
+    if w.byte(g::COMM_CALLER) != 0 || w.word(g::PLACE) != p {
         return Some(());
     }
     if room != 1 {
@@ -277,7 +278,8 @@ pub fn recruit_somewhere(w: &mut World) -> Option<()> {
     }
     let (p, room) = found[(w.time() >> 4) as usize % found.len()];
     super::native_travel::travel(w, p)?;
-    if w.byte(g::COMM_CALLER) != 0 {
+    // Ended, or landed at a place found on the way: no more today.
+    if w.byte(g::COMM_CALLER) != 0 || w.word(g::PLACE) != p {
         return Some(());
     }
     super::native_travel::move_room(w, room)?;
@@ -468,7 +470,39 @@ fn ask_to_come(w: &mut World) -> Option<()> {
     stamp_record_time(w, si, 0);
     let bit = if cl & 0x1f < 16 { 1u16 << (cl & 0x1f) } else { 0 };
     w.set_word(0x10, w.word(0x10) | bit);
+    // The talk's end (`loc_09849`): one in the party gets a gauge.
+    take_gauge(w, cl)
+}
+
+/// `loc_09673`: the person `n` put on a gauge ([1152h], the first free;
+/// nothing when it has one). Both taken by others (the first one's
+/// leaving, `release_record`) is not modelled. (Its marker at 2222h on:
+/// display.)
+fn take_gauge(w: &mut World, n: u8) -> Option<()> {
+    let (first, second) = (w.byte(g::SPEAKER_SLOTS), w.byte(g::SPEAKER_SLOTS + 1));
+    if first == n || second == n {
+        return Some(());
+    }
+    if first == 0xff {
+        w.set_byte(g::SPEAKER_SLOTS, n);
+    } else if second == 0xff {
+        w.set_byte(g::SPEAKER_SLOTS + 1, n);
+    } else {
+        return nm("a gauge for a third in the party");
+    }
     Some(())
+}
+
+/// `loc_09655`: the person `n` off its gauge (the second emptied, or the
+/// first given the second's).
+fn drop_gauge(w: &mut World, n: u8) {
+    let (first, second) = (w.byte(g::SPEAKER_SLOTS), w.byte(g::SPEAKER_SLOTS + 1));
+    if second == n {
+        w.set_byte(g::SPEAKER_SLOTS + 1, 0xff);
+    } else if first == n {
+        w.set_byte(g::SPEAKER_SLOTS + 1, 0xff);
+        w.set_byte(g::SPEAKER_SLOTS, second);
+    }
 }
 
 /// `loc_0961b`: the troop told about ([4756h]) joins (`loc_066ce`); the
@@ -510,6 +544,8 @@ fn ask_to_leave(w: &mut World) -> Option<()> {
     stamp_record_time(w, si, 2);
     let cl = (w.byte(si + 0x0e) & 0x0f) as u32;
     w.set_word(0x10, w.word(0x10) & 0xfffeu16.rotate_left(cl));
+    // Off its gauge too, as `loc_040e6` does for one leaving.
+    drop_gauge(w, w.byte(si + 0x0e));
     Some(())
 }
 
@@ -604,7 +640,8 @@ pub fn talk_to_all(w: &mut World) -> Option<()> {
     Some(())
 }
 
-/// The policy's talks in the room the player is in.
+/// The policy's talks in the room the player is in: each person present
+/// talked to, then asked along while a gauge is free.
 fn talk_here(w: &mut World) -> Option<()> {
     for n in 0..0x0cu16 {
         if w.get::<super::progress::Progress>().present & (1 << n) == 0 {
@@ -615,6 +652,14 @@ fn talk_here(w: &mut World) -> Option<()> {
             if !talk_next(w)? {
                 break;
             }
+        }
+        // Asked along while a gauge is free (one who can come: no bit
+        // 80h, not in the party yet).
+        let si = g::CHARACTERS + 0x10 * n;
+        let f = w.byte(si + 0x0f);
+        let free = w.byte(g::SPEAKER_SLOTS) == 0xff || w.byte(g::SPEAKER_SLOTS + 1) == 0xff;
+        if free && f & 0xc0 == 0 {
+            ask(w, n)?;
         }
     }
     Some(())

@@ -421,7 +421,7 @@ fn count_troops(w: &mut World, p: u16) -> Option<()> {
 /// `loc_05133` / `loc_0514e`: the direction from (`x0`, `y0`) to (`x1`,
 /// `y1`), 0..FFh (the differences halved when the rows are 80h or more
 /// apart; the rows' difference in the high byte, by `imul` / `idiv`).
-fn direction(x0: u16, y0: u16, x1: u16, y1: u16) -> u8 {
+pub fn direction(x0: u16, y0: u16, x1: u16, y1: u16) -> u8 {
     let by = y1.wrapping_sub(y0);
     let half = (by as i16) < -0x80 || (by as i16) >= 0x80;
     let (mut b, mut d) = (by, x1.wrapping_sub(x0));

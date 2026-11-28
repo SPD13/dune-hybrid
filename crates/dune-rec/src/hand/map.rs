@@ -3852,6 +3852,10 @@ pub fn list_shown_locations(m: &mut Machine, start: u16) -> Result<(), Bail> {
 /// or D0h, its place `loc_06231` + 48h, [23h] 3, `loc_0425b`,
 /// `loc_04944`, `loc_0dbb2`, `loc_02efb`, `loc_02ffb`, `loc_0d397`).
 pub fn scan_encounters(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    super::world::checked(m, start, 0x40f9, "scan encounters", |w, r| { let _ = &r; super::native_travel::scan_check(w) }, scan_encounters_frame)
+}
+
+fn scan_encounters_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x40f9)?;
     let mut c = Ctx::new(m);
     let mode = c.travel().screen_kind;

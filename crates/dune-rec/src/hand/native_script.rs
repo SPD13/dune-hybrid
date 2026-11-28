@@ -547,8 +547,13 @@ fn text_setup(w: &mut World) -> Option<()> {
 /// 10h's list 4 (entry 84h of the table at DS:AA76h) in mode 20h (the
 /// mode given back after).
 fn talk_as(w: &mut World, talker: u16) -> Option<()> {
+    talk_as_said(w, talker).map(|_| ())
+}
+
+/// [`talk_as`], with whether a line was said.
+pub fn talk_as_said(w: &mut World, talker: u16) -> Option<bool> {
     w.set_word(conv::TALKER, talker);
-    say_sentence(w, 0x10).map(|_| ())
+    say_sentence(w, 0x10)
 }
 
 /// `loc_09702`: the speaker says sentence `n` (the list n x 8 + 4 of the

@@ -2062,6 +2062,29 @@ position scanned, an undiscovered place whose phase has come and that
 lies within the heading's cone discovered, the guide's remark); the
 instant travel has no way to find them.
 
+**The route traced** (2026-11-28, decided with the user: still instant,
+but the flight's way walked). `travel` now first follows the straight
+line from the player's map position to the place's, a point every 4
+rows or 200h of x at most, and runs the encounter scan at each as the
+flight's scene does (`loc_035ad`: a guide on a gauge [1152h], someone in
+the party [10h]): `loc_040f9`'s 9 rows of 9 cells (the map rows by the
+latitude table, `map_func`), each undiscovered place whose phase byte
+(0Bh) has come and within 60h of the heading: the remark's phrases
+([11F3h], [11F5h], [0E1h]), the talk's reason 3, the place discovered,
+and the flight's course turned to it (`loc_04944` / `loc_04965`: the
+target [11C5h], [11C8h] 0, the heading [11C7h], [11CCh] 80h). The
+guide (`loc_0366f`) then says its remark (`loc_096d8`) and the player
+dismisses it ([23h] 0). A place found on the way is where the flight
+lands, as the game turns to it. Checked at `loc_040f9`'s entry with
+crafted flights in run k (next to undiscovered places, four headings):
+23 of 23 equal, ten of them discovering. Joining the party now gives a
+gauge (`loc_09673`, as the talk's end `loc_09849` does; a third in the
+party is not modelled), leaving takes it off (`loc_09655`). The policy
+asks each person it talks with to come along while a gauge is free:
+from the day 0 save a Fremen guide (4) joins on day 1. The story still
+stops at phase 2: Stilgar's sietch's phase byte is 44h, so no flight
+finds it before then; how the game brings him at phase 2 is open.
+
 ## Tools in place
 
 | Tool | What it checks |

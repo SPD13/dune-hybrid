@@ -25,6 +25,7 @@ pub fn travel(w: &mut World, p: u16) -> Option<()> {
     if p < place::FIRST || p + place::SIZE > STORY_END {
         return nm("a travel to no place");
     }
+    let p = fly_route(w, p)?;
     w.set_word(g::PLACE, p);
     w.set_word(g::LAST_PLACE, p);
     enter_location(w, p)?;
@@ -547,4 +548,196 @@ pub fn move_room(w: &mut World, r: u8) -> Option<()> {
 }
 pub fn place_panel_pub(w: &mut World) -> Option<()> {
     place_panel(w)
+}
+
+/// The flight's way to the place `p`, traced without its time (decided
+/// with the user): from the player's map position (`get_map_position`:
+/// at a place, the place's) along the straight line to `p`'s, a point
+/// every 4 rows or 200h of x at most, each point's encounter scan run
+/// ([`flight_scan`]) heading for `p`. A place found on the way becomes
+/// the flight's target, as the game turns to it: the flight lands there.
+/// The place landed at.
+fn fly_route(w: &mut World, p: u16) -> Option<u16> {
+    w.update::<super::travel::Travel>(|t| t.target = p);
+    let (x0, y0) = map_position(w);
+    let (x1, y1) = (w.word(p + 2), w.word(p + 4));
+    let dx = x1.wrapping_sub(x0) as i16 as i32;
+    let dy = y1.wrapping_sub(y0) as i16 as i32;
+    let n = (dy.abs() / 4).max(dx.abs() / 0x200) + 1;
+    for i in 0..n {
+        let x = (x0 as i32 + dx * i / n) as u16;
+        let y = (y0 as i32 + dy * i / n) as u16;
+        flight_scan(w, x, y, x1, y1)?;
+        let target = w.get::<super::travel::Travel>().target;
+        if target != p {
+            // A place found on the way: the flight lands there.
+            return Some(target);
+        }
+        if w.byte(g::COMM_CALLER) != 0 {
+            break;
+        }
+    }
+    Some(p)
+}
+
+/// `get_map_position`: the player's map position (at a place, the
+/// place's; on the way its x and the low byte of its y, sign-extended).
+fn map_position(w: &World) -> (u16, u16) {
+    let pl = w.get::<PlayerAt>();
+    if pl.y & 0xff == 0x80 {
+        let p = w.word(g::PLACE);
+        (w.word(p + 2), w.word(p + 4))
+    } else {
+        (pl.x, pl.y as u8 as i8 as u16)
+    }
+}
+
+/// `map_func` (B58Bh) for the map row `row` and x `x`: the cell's offset,
+/// the row's width (twice its scale) and `x`'s place along it.
+fn map_cell(w: &World, x: u16, row: u16) -> (u16, u16, u16) {
+    let off = row.wrapping_mul(8);
+    let neg = off & 0x8000 != 0;
+    let entry = if neg { off.wrapping_neg() } else { off };
+    let value = w.word(g::LATITUDE_TABLE.wrapping_add(entry));
+    let scale = w.word(g::LATITUDE_TABLE.wrapping_add(entry).wrapping_add(2));
+    let ax = if neg { value.wrapping_neg() } else { value };
+    let bp = scale.wrapping_shl(1);
+    let pr = bp as u32 * x as u32;
+    let hi = ((pr >> 16) as u16).wrapping_add((pr as u16) >> 15);
+    (w.word(0xdcfe).wrapping_add(ax).wrapping_add(hi), bp, hi)
+}
+
+/// `loc_040f9`'s encounter scan on the flight at (`x`, `y`) heading for
+/// (`tx`, `ty`), with someone in the party ([10h]) and a guide on a
+/// gauge ([1152h]; `loc_035ad`'s flight scene): the 9 rows of 9 cells
+/// around (`loc_0b56c`, rows past 62h left out); each place's cell
+/// (bit 40h) whose place (`loc_0409a`, its word 6) is undiscovered, whose
+/// phase has come (its byte 0Bh) and that lies within 60h of the heading
+/// (`loc_05124`): the remark's phrases (D0h behind, CEh ahead, at
+/// [11F5h] and [0E1h]; the place's type + 48h at [11F3h]), the talk's
+/// reason 3 and the place discovered (`loc_0425b`). Then the guide
+/// (`loc_0366f`: the first gauge with bit 80h of [0], else the second,
+/// the first when that is empty) says its remark (`loc_096d8`); said, the
+/// scene counted (`loc_03551`) and the player dismisses it ([23h] 0).
+fn flight_scan(w: &mut World, x: u16, y: u16, tx: u16, ty: u16) -> Option<()> {
+    if w.word(g::SPEAKER_SLOTS) == 0xffff || w.word(0x10) == 0 {
+        return Some(());
+    }
+    let heading = super::native_step::direction(x, y, tx, ty);
+    w.set_byte(0x11c7, heading);
+    scan(w, x, y, heading)?;
+    if w.byte(g::TALK_REASON) == 0 {
+        return Some(());
+    }
+    let slots = w.word(g::SPEAKER_SLOTS);
+    let guide = if slots >> 8 == 0xff || w.word(0) & 0x80 != 0 { slots & 0xff } else { slots >> 8 };
+    if super::native_script::talk_as_said(w, guide)? {
+        w.set_byte(SCENE_COUNT, w.byte(SCENE_COUNT).wrapping_add(1));
+    }
+    w.set_byte(g::TALK_REASON, 0);
+    Some(())
+}
+
+/// `loc_040f9`'s scan proper (see [`flight_scan`]) at (`x`, `y`) with the
+/// heading `heading` ([11C7h]).
+fn scan(w: &mut World, x: u16, y: u16, heading: u8) -> Option<()> {
+    let mut top = y.wrapping_sub(4);
+    if (top as i16) < -0x62 {
+        top = 0xff9e;
+    }
+    for k in 0..9u16 {
+        let row = top.wrapping_add(k);
+        if (row as i16).unsigned_abs() > 0x62 {
+            continue;
+        }
+        let (di, bp, hi) = map_cell(w, x, row);
+        let (mut di, mut dx) = (di.wrapping_sub(4), hi.wrapping_sub(4));
+        if hi < 4 {
+            di = di.wrapping_add(bp);
+            dx = dx.wrapping_add(bp);
+        }
+        for _ in 0..9 {
+            if w.cell(di) & 0x40 != 0 {
+                if let Some(p) = place_of_cell(w, di) {
+                    found_on_the_way(w, p, x, y, heading)?;
+                }
+            }
+            di = di.wrapping_add(1);
+            dx = dx.wrapping_add(1);
+            if dx >= bp {
+                dx = dx.wrapping_sub(bp);
+                di = di.wrapping_sub(bp);
+            }
+        }
+    }
+    Some(())
+}
+
+/// For the check of `loc_040f9`: on the way ([11C9h] bits 3) with someone
+/// in the party, the scan at the player's map position and heading
+/// [11C7h] (the remark's display, the heading's new course `loc_04944`
+/// and the buttons left out).
+pub fn scan_check(w: &mut World) -> Option<()> {
+    if w.byte(0x11c9) & 3 == 0 || w.word(0x10) == 0 {
+        return Some(());
+    }
+    let (x, y) = map_position(w);
+    scan(w, x, y, w.byte(0x11c7))
+}
+
+/// `loc_0409a`: the place whose map cell (word 6) is `di`.
+fn place_of_cell(w: &World, di: u16) -> Option<u16> {
+    let mut p = place::FIRST;
+    while p + place::SIZE <= STORY_END && w.word(p) != 0xffff {
+        if w.word(p + 6) == di {
+            return Some(p);
+        }
+        p += place::SIZE;
+    }
+    None
+}
+
+/// One place of the scan (see [`flight_scan`]).
+fn found_on_the_way(w: &mut World, p: u16, x: u16, y: u16, heading: u8) -> Option<()> {
+    if w.byte(p + place::FLAGS) & super::game::location_flag::UNDISCOVERED == 0 {
+        return Some(());
+    }
+    if w.byte(g::GAME_PHASE) < w.byte(p + 0x0b) {
+        return Some(());
+    }
+    let (px, py) = (w.word(p + 2), w.word(p + 4));
+    if px == x && py == y {
+        return Some(());
+    }
+    let rel = super::native_step::direction(x, y, px, py).wrapping_sub(heading).wrapping_add(0x60);
+    if rel >= 0xc0 {
+        return Some(());
+    }
+    let behind = rel >= 0x60;
+    w.set_word(0x11f5, 0xce + 2 * behind as u16);
+    w.set_byte(0xe1, behind as u8);
+    let kind = w.byte(p + place::KIND);
+    let t = match kind {
+        0..=0x1f => 0,
+        0x20 => 1,
+        0x21..=0x27 => 2,
+        0x28..=0x2f => 3,
+        _ => 1,
+    };
+    w.set_word(0x11f3, t + 0x48);
+    w.set_byte(g::TALK_REASON, 3);
+    super::native_script::discover(w, p)?;
+    // `loc_04944`: the flight steers again (`loc_050be`) and heads for
+    // the place found (`loc_04965`: the target, no screen point, the
+    // heading towards it, [11CCh] 80h). (The cursor, the buttons and the
+    // panel's slots: display.)
+    let d = super::native_step::direction(x, y, px, py);
+    w.update::<super::travel::Travel>(|t| {
+        t.keep_heading = 0;
+        t.target = p;
+        t.no_target = 0;
+        t.heading = d;
+        t.carry = 0x80;
+    });
+    Some(())
 }
