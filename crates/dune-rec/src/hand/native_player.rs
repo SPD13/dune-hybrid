@@ -23,7 +23,8 @@
 //! - `room R`: the player walks to room R of the place (its people have
 //!   their say first, and may stop it);
 //! - `talk PERSON`: a click on the person PERSON here (its talk started);
-//!   `next`: a click on the talk's text (it goes on);
+//!   `next`: a click on the talk's text (it goes on); `troop K`: a click
+//!   on your troop in slot K here (character 0Fh);
 //! - `buy`: from the smuggler met (character 0Dh's), the next item it
 //!   has offered (`loc_02388`) and bought on credit (`loc_023e6`), into
 //!   the player's place's equipment (the script vouches for the visit).
@@ -48,6 +49,7 @@ pub enum Action {
     Room(u8),
     Talk(u8),
     Next,
+    Troop(u8),
 }
 
 /// A script's line: on day `day` (counted from 0, the time / 16), `action`.
@@ -80,8 +82,9 @@ pub fn parse(text: &str) -> Result<Vec<Timed>, String> {
             (Some("room"), 3) => Action::Room(num(f[2])? as u8),
             (Some("talk"), 3) => Action::Talk(num(f[2])? as u8),
             (Some("next"), 2) => Action::Next,
+            (Some("troop"), 3) => Action::Troop(num(f[2])? as u8),
             (Some("travel"), 3) => Action::Travel(u16::from_str_radix(f[2], 16).map_err(|_| err("a place (hex)"))?),
-            _ => return Err(err("an action (ship, job, go, recruit, buy, equip, travel, ask, room, talk, next)")),
+            _ => return Err(err("an action (ship, job, go, recruit, buy, equip, travel, ask, room, talk, next, troop)")),
         };
         out.push(Timed { day, action });
     }
@@ -104,6 +107,7 @@ pub fn act(w: &mut World, a: &Action) -> Option<()> {
         Action::Room(r) => super::native_travel::move_room(w, r),
         Action::Talk(n) => talk(w, n as u16),
         Action::Next => talk_next(w).map(|_| ()),
+        Action::Troop(k) => talk_troop(w, k),
         Action::Buy => {
             if open_deal(w)? {
                 buy_on_credit(w);
@@ -204,7 +208,8 @@ fn safe_place(w: &World, p: u16) -> Option<bool> {
 }
 
 /// The policy's visit: the people out of the party (below 0Ch) at a
-/// discovered place, safe, other than the player's; the day's pick (the
+/// discovered place, safe, other than the player's, and the places with
+/// troops of yours (in their troop's room); the day's pick (the
 /// day modulo their count) flown to, its room walked to, and all there
 /// talked to.
 pub fn visit_someone(w: &mut World) -> Option<()> {
@@ -224,6 +229,29 @@ pub fn visit_someone(w: &mut World) -> Option<()> {
         if w.byte(p + place::FLAGS) & super::game::location_flag::UNDISCOVERED == 0 && safe_place(w, p)? {
             found.push((p, x as u8));
         }
+    }
+    // And the places with troops of yours, in their troop's room.
+    let mut p = place::FIRST;
+    while p + place::SIZE <= super::world::STORY_END && w.word(p) != 0xffff {
+        if p != here && w.byte(p + place::FLAGS) & super::game::location_flag::UNDISCOVERED == 0 && safe_place(w, p)? {
+            let mut n = w.byte(p + place::FIRST_TROOP);
+            let mut k = 0;
+            while n != 0 && k < 0x100 {
+                let t = super::native_troops::troop_number(n);
+                if t + super::world::troop::SIZE > super::world::STORY_END {
+                    break;
+                }
+                let s = w.byte(t + super::world::troop::STATE);
+                if s < 0x80 && w.byte(t + super::world::troop::BYTE_10) & 0x80 == 0 {
+                    let room = if s & 0x20 != 0 && w.byte(p + place::KIND) >= 0x28 { 3 } else { 2 };
+                    found.push((p, room));
+                    break;
+                }
+                n = w.byte(t + super::world::troop::NEXT);
+                k += 1;
+            }
+        }
+        p += place::SIZE;
     }
     if found.is_empty() {
         return Some(());
@@ -653,6 +681,7 @@ fn talk_here(w: &mut World) -> Option<()> {
                 break;
             }
         }
+        // (see below for the troops)
         // Asked along while a gauge is free (one who can come: no bit
         // 80h, not in the party yet).
         let si = g::CHARACTERS + 0x10 * n;
@@ -662,7 +691,52 @@ fn talk_here(w: &mut World) -> Option<()> {
             ask(w, n)?;
         }
     }
+    // Your troops here (character 0Fh's slots), each talked to.
+    let si = g::CHARACTERS + 0xf0;
+    let pl = w.get::<super::player::PlayerAt>();
+    if w.word(si) == pl.x && w.word(si + 2) == pl.y {
+        for k in 0..(w.byte(g::CHARACTER_15_TROOP_COUNT) & 0x0f).min(8) {
+            talk_troop(w, k)?;
+            for _ in 0..8 {
+                if !talk_next(w)? {
+                    break;
+                }
+            }
+        }
+    }
     Some(())
+}
+
+/// `loc_0937e` / `loc_09381`: a click on your troop in slot `k` here
+/// (character 0Fh's slots at 4758h; slot 8 is troop 8E0h's, [476Bh]):
+/// the slot talked of ([476Ch]), the troop's phase 64h (`loc_01ebe`:
+/// with bit 800h of word 12h in phases 60h..63h), the troop described
+/// (`loc_031f6`), then `loc_093aa` as character 0Fh.
+pub fn talk_troop(w: &mut World, k: u8) -> Option<()> {
+    let si = g::CHARACTERS + 0xf0;
+    let pl = w.get::<super::player::PlayerAt>();
+    if w.word(si) != pl.x || w.word(si + 2) != pl.y {
+        return nm("talking to a troop not here");
+    }
+    let mut k = if k >= 9 { 0 } else { k };
+    if k == 8 {
+        k = w.byte(g::CHARACTER_15_SPECIAL_SLOT).wrapping_sub(1);
+        if k & 0x80 != 0 {
+            k = 0;
+        }
+    }
+    w.set_byte(0x476c, k);
+    let t = w.word(g::CHARACTER_15_TROOPS + 2 * k as u16);
+    if t < super::world::troop::FIRST || t + super::world::troop::SIZE > super::world::STORY_END {
+        return nm("an empty troop slot");
+    }
+    if w.word(t + 0x12) & 0x800 != 0 && w.byte(g::GAME_PHASE).wrapping_sub(0x60) < 4 {
+        super::native_script::set_game_phase(w, 0x64)?;
+    }
+    super::native_script::describe_troop(w, t)?;
+    w.set_word(0x47c4, 0x0f);
+    super::native_script::start_speaker_pub(w, 0x0f);
+    super::native_script::talk_on(w).map(|_| ())
 }
 
 /// A click on the talk's text: the talk goes on from the entry pending

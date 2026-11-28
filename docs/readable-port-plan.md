@@ -2083,7 +2083,19 @@ party is not modelled), leaving takes it off (`loc_09655`). The policy
 asks each person it talks with to come along while a gauge is free:
 from the day 0 save a Fremen guide (4) joins on day 1. The story still
 stops at phase 2: Stilgar's sietch's phase byte is 44h, so no flight
-finds it before then; how the game brings him at phase 2 is open.
+finds it before then (phase 44h's handler, `loc_01133`, discovers it).
+
+`troop K` is a click on your troop in slot K here (character 0Fh,
+`loc_0937e` / `loc_09381`: the slot talked of [476Ch], the troop's phase
+64h in phases 60h..63h, `loc_01ebe`; the troop described, then the talk
+as 0Fh). The policy talks to the troops in the room too, and its visits
+include the places with troops of yours. Reading the next-phase entries
+(action 0Bh) and their condition scripts: 1 to 2 is Leto's (two troops
+joined), 2 to 3 a troop of yours talked to at place 250h (the place
+talked about 0205h); from the day 0 save the policy now reaches phase 3
+by day 125. No entry nor code takes phase 3 on (no set_game_phase of 4;
+the lists' entries for phase 4 on need it), so phase 3's way out is
+still to find, best on the running original.
 
 ## Tools in place
 
