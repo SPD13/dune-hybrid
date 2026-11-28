@@ -2097,6 +2097,34 @@ by day 125. No entry nor code takes phase 3 on (no set_game_phase of 4;
 the lists' entries for phase 4 on need it), so phase 3's way out is
 still to find, best on the running original.
 
+**Story stages unlocked as starting points** (2026-11-28). The script
+action `phase PP` moves the story on artificially, each phase in turn
+as the game reaches it: the phases it sets through `set_game_phase`
+(10h, 30h, 3Ch, 4Ch, 50h, 60h, 64h: their handlers, discoveries,
+sequences, people moved) that way, any other as action 0Bh does (one
+up, the phase change's step, phase 1's start); a sequence a handler
+starts plays at once. What the talks would have done on the way does
+not follow (their other actions, the flags their conditions read, the
+troops joined), so a stage unlocked is an approximation of a game there.
+The policy now waits while a sequence plays or an ending is due. The
+time step's revisit of a Harkonnen place (`loc_01bec`: its battle
+checked again, an ending raised becomes 6) is modelled (the suite: 52 of
+52 equal at its entry). From the day 0 save with `0 phase PP` and the
+policy, 3000 steps (to day 187):
+
+| unlocked | reached | | unlocked | reached |
+|---|---|---|---|---|
+| 0 | 3 | | 28h | 28h |
+| 4 | 8 | | 30h | 30h |
+| 8, 0Ch | 0Eh | | 38h | 3Ch |
+| 10h | 12h | | 40h, 48h | the same |
+| 18h | 20h | | 64h | 64h |
+| 20h | 24h | | 50h, 58h, 60h, 68h | the end on day 2 (the player's place fell) |
+
+The policy moves the story on from several unlocked stages by itself;
+from 50h on the player's palace is the Harkonnens' and the revisit ends
+the game, as the late stages expect a world the story would have built.
+
 ## Tools in place
 
 | Tool | What it checks |

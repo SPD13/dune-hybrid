@@ -566,7 +566,7 @@ const STEPS_PENDING: u16 = 0x46dd;
 /// past stage 6: the character 7 check, the troops' tick, the water's
 /// growth, the time of day's handler, the place talked about described
 /// again (the phrase of the skills kept), the Harkonnens' place revisited
-/// (not modelled). The date panel, the sky, the map's overlays and the
+/// ([`revisit_harkonnen_place`]). The date panel, the sky, the map's overlays and the
 /// room redrawn are display.
 pub fn time_step(w: &mut World) -> Option<()> {
     if w.byte(STEPS_PENDING) == 0 {
@@ -598,8 +598,20 @@ pub fn time_step(w: &mut World) -> Option<()> {
     time_of_day(w)?;
     describe_place(w, topic)?;
     w.update::<super::phrase_args::PhraseArgs>(|t| t.slots[super::phrase_args::SKILLS] = skills);
-    if w.get::<Progress>().harkonnen_place != 0 {
-        return nm("the Harkonnens' place revisited");
+    revisit_harkonnen_place(w)
+}
+
+/// `loc_01bec`: at a place the Harkonnens hold ([2Bh]) its battle checked
+/// again (`loc_0503c` on [114Eh]); an ending it raised becomes 6 (the
+/// player's place fallen). (Freed, the scene's voice stopped and the
+/// redraw asked: display.)
+pub fn revisit_harkonnen_place(w: &mut World) -> Option<()> {
+    if w.get::<Progress>().harkonnen_place == 0 {
+        return Some(());
+    }
+    super::native_travel::enter_location_check(w, w.word(g::PLACE))?;
+    if w.byte(g::COMM_CALLER) != 0 {
+        w.set_byte(g::COMM_CALLER, 6);
     }
     Some(())
 }

@@ -25,6 +25,8 @@
 //! - `talk PERSON`: a click on the person PERSON here (its talk started);
 //!   `next`: a click on the talk's text (it goes on); `troop K`: a click
 //!   on your troop in slot K here (character 0Fh);
+//! - `phase PP`: the story moved on to phase PP (hex) artificially,
+//!   step by step as the game moves it ([`unlock_phase`]);
 //! - `buy`: from the smuggler met (character 0Dh's), the next item it
 //!   has offered (`loc_02388`) and bought on credit (`loc_023e6`), into
 //!   the player's place's equipment (the script vouches for the visit).
@@ -50,6 +52,7 @@ pub enum Action {
     Talk(u8),
     Next,
     Troop(u8),
+    Phase(u8),
 }
 
 /// A script's line: on day `day` (counted from 0, the time / 16), `action`.
@@ -83,8 +86,9 @@ pub fn parse(text: &str) -> Result<Vec<Timed>, String> {
             (Some("talk"), 3) => Action::Talk(num(f[2])? as u8),
             (Some("next"), 2) => Action::Next,
             (Some("troop"), 3) => Action::Troop(num(f[2])? as u8),
+            (Some("phase"), 3) => Action::Phase(u8::from_str_radix(f[2], 16).map_err(|_| err("a phase (hex)"))?),
             (Some("travel"), 3) => Action::Travel(u16::from_str_radix(f[2], 16).map_err(|_| err("a place (hex)"))?),
-            _ => return Err(err("an action (ship, job, go, recruit, buy, equip, travel, ask, room, talk, next, troop)")),
+            _ => return Err(err("an action (ship, job, go, recruit, buy, equip, travel, ask, room, talk, next, troop, phase)")),
         };
         out.push(Timed { day, action });
     }
@@ -108,6 +112,7 @@ pub fn act(w: &mut World, a: &Action) -> Option<()> {
         Action::Talk(n) => talk(w, n as u16),
         Action::Next => talk_next(w).map(|_| ()),
         Action::Troop(k) => talk_troop(w, k),
+        Action::Phase(p) => unlock_phase(w, p),
         Action::Buy => {
             if open_deal(w)? {
                 buy_on_credit(w);
@@ -178,6 +183,10 @@ pub fn ship(w: &mut World, amount: u16) -> Option<()> {
 /// ([`recruit_somewhere`]) a troop not yet yours is asked to join where
 /// that is safe.
 pub fn policy(w: &mut World) -> Option<()> {
+    // Nothing while a sequence plays (the player has no hand then).
+    if w.byte(0x4774) != 0 {
+        return Some(());
+    }
     let e = w.get::<Economy>();
     if e.shipment_flags & 0x10 != 0 && e.spice > 0 {
         ship(w, e.demanded.min(e.spice))?;
@@ -257,13 +266,22 @@ pub fn visit_someone(w: &mut World) -> Option<()> {
         return Some(());
     }
     let (p, room) = found[(w.time() >> 4) as usize % found.len()];
+    if busy(w) {
+        return Some(());
+    }
     super::native_travel::travel(w, p)?;
     // Ended, or landed at a place found on the way: no more today.
     if w.byte(g::COMM_CALLER) != 0 || w.word(g::PLACE) != p {
         return Some(());
     }
     if room != 1 {
-        super::native_travel::move_room(w, room)?;
+        if busy(w) {
+            return Some(());
+        }
+        if busy(w) {
+        return Some(());
+    }
+    super::native_travel::move_room(w, room)?;
     }
     talk_here(w)
 }
@@ -305,9 +323,15 @@ pub fn recruit_somewhere(w: &mut World) -> Option<()> {
         return Some(());
     }
     let (p, room) = found[(w.time() >> 4) as usize % found.len()];
+    if busy(w) {
+        return Some(());
+    }
     super::native_travel::travel(w, p)?;
     // Ended, or landed at a place found on the way: no more today.
     if w.byte(g::COMM_CALLER) != 0 || w.word(g::PLACE) != p {
+        return Some(());
+    }
+    if busy(w) {
         return Some(());
     }
     super::native_travel::move_room(w, room)?;
@@ -659,6 +683,9 @@ pub fn talk_to_all(w: &mut World) -> Option<()> {
         if r as u16 == w.get::<PlayerAt>().x & 0xff {
             continue;
         }
+        if busy(w) {
+            break;
+        }
         super::native_travel::move_room(w, r)?;
         if w.get::<PlayerAt>().x & 0xff != r as u16 || w.byte(g::COMM_CALLER) != 0 {
             break;
@@ -747,4 +774,40 @@ pub fn talk_next(w: &mut World) -> Option<bool> {
         return nm("no talk going on");
     }
     super::native_script::talk_on(w)
+}
+
+/// The phases the game reaches through `set_game_phase` (121Fh, its
+/// handler run); the others it reaches one up, by a talk's action 0Bh.
+const SET_PHASES: [u8; 7] = [0x10, 0x30, 0x3c, 0x4c, 0x50, 0x60, 0x64];
+
+/// The story moved on to phase `target`, artificially (not by playing):
+/// each phase in turn as the game reaches it, a phase of [`SET_PHASES`]
+/// through `set_game_phase` (its handler: its discoveries, its sequence,
+/// its people moved), any other as action 0Bh does (`loc_0a219`: one up,
+/// [0FFh] 0, the phase change's step, phase 1's start). What the talks
+/// would have done on the way (their other actions, the flags their
+/// conditions read, the troops joined) does not follow.
+pub fn unlock_phase(w: &mut World, target: u8) -> Option<()> {
+    while w.byte(g::GAME_PHASE) < target {
+        let p = w.byte(g::GAME_PHASE) + 1;
+        if SET_PHASES.contains(&p) {
+            super::native_script::set_game_phase(w, p)?;
+        } else {
+            w.set_byte(g::GAME_PHASE, p);
+            w.set_byte(0xff, 0);
+            super::native_script::on_phase_change(w)?;
+            if p == 1 {
+                w.set_byte(0x100b, 1);
+            }
+        }
+        // A sequence a handler started plays as the main loop would.
+        super::native_seq::play_sequence(w)?;
+    }
+    Some(())
+}
+
+/// The player's hand taken: a sequence playing ([4774h]) or the game's
+/// end due ([46D9h]).
+fn busy(w: &World) -> bool {
+    w.byte(0x4774) != 0 || w.byte(g::COMM_CALLER) != 0
 }

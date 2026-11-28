@@ -950,6 +950,10 @@ pub fn find_chapter_video(m: &mut Machine, start: u16) -> Result<(), Bail> {
 /// entered again (`loc_0503c` on location [114Eh]); [46D9h] to 6 when
 /// set; and when it is no longer held, `loc_00b21` and bit 0 of [473Bh].
 pub fn revisit_harkonnen_place(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    super::world::checked(m, start, 0x1bec, "revisit Harkonnen place", |w, r| { let _ = &r; super::native_step::revisit_harkonnen_place(w) }, revisit_harkonnen_place_frame)
+}
+
+fn revisit_harkonnen_place_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x1bec)?;
     let mut c = Ctx::new(m);
     let v = c.progress().harkonnen_place;
