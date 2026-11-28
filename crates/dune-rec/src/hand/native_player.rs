@@ -161,7 +161,8 @@ pub fn ship(w: &mut World, amount: u16) -> Option<()> {
 /// step: a demand waiting (flag 10h) is paid, in full when the spice
 /// allows, else with what there is; each troop of yours awaiting orders
 /// (job 2, not travelling, not started) is set mining (job 0) where it
-/// is.
+/// is; once a day ([`recruit_somewhere`]) a troop not yet yours is asked
+/// to join where that is safe.
 pub fn policy(w: &mut World) -> Option<()> {
     let e = w.get::<Economy>();
     if e.shipment_flags & 0x10 != 0 && e.spice > 0 {
@@ -175,7 +176,60 @@ pub fn policy(w: &mut World) -> Option<()> {
         }
         t += super::world::troop::SIZE;
     }
+    if w.time() & 0x0f == 1 {
+        recruit_somewhere(w)?;
+    }
     Some(())
+}
+
+/// The policy's recruiting: the discovered places safe to arrive at (not
+/// the Harkonnens', and the battle check skipping them or no troops of
+/// either side there: no ending, no night attack) with a troop neither
+/// yours nor the Harkonnens'; the day's pick among them (the day modulo
+/// their count) is flown to, its troop's room walked to (2, or 3 for a
+/// started troop at a place of kind 28h up), and the troop told about
+/// asked to join.
+pub fn recruit_somewhere(w: &mut World) -> Option<()> {
+    use super::world::{place, troop};
+    let mut found: Vec<(u16, u8)> = Vec::new();
+    let mut p = place::FIRST;
+    while p + place::SIZE <= super::world::STORY_END && w.word(p) != 0xffff {
+        let f = w.byte(p + place::FLAGS);
+        let safe = f & super::game::location_flag::HARKONNEN == 0
+            && (super::native_day::skipped(w, p) || super::native_raids::sides(w, p)? == (0, 0));
+        if f & super::game::location_flag::UNDISCOVERED == 0 && safe {
+            let mut n = w.byte(p + place::FIRST_TROOP);
+            let mut k = 0;
+            while n != 0 && k < 0x100 {
+                let t = super::native_troops::troop_number(n);
+                if t + troop::SIZE > super::world::STORY_END {
+                    break;
+                }
+                let s = w.byte(t + troop::STATE);
+                if s >= 0x80 && w.byte(t + troop::BYTE_10) & 0x80 == 0 {
+                    let room = if s & 0x20 != 0 && w.byte(p + place::KIND) >= 0x28 { 3 } else { 2 };
+                    found.push((p, room));
+                    break;
+                }
+                n = w.byte(t + troop::NEXT);
+                k += 1;
+            }
+        }
+        p += place::SIZE;
+    }
+    if found.is_empty() {
+        return Some(());
+    }
+    let (p, room) = found[(w.time() >> 4) as usize % found.len()];
+    super::native_travel::travel(w, p)?;
+    if w.byte(g::COMM_CALLER) != 0 {
+        return Some(());
+    }
+    super::native_travel::move_room(w, room)?;
+    if w.word(g::CHARACTERS + 0xe2) & 0xff != 0x80 {
+        return Some(());
+    }
+    ask(w, 0x0e)
 }
 
 /// `loc_066ce`: the troop `t`, not yours (state bit 80h) nor the

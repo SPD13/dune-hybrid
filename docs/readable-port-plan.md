@@ -2020,6 +2020,14 @@ ported (the interpreter runs them): checked through their parts. From
 the day 0 save, travelling to place 218h, room 2, `ask 14`: troop 967h
 joins; at 234h troop 8E0h's leader refuses.
 
+The built-in policy recruits too: once a day it flies to one of the
+discovered places safe to arrive at (not the Harkonnens'; the battle
+check skipping it, or no troops of either side) that has a troop not yet
+anyone's, walks to that troop's room and asks it to join; the joined
+troops are then set mining. From the day 0 save 2000 steps now run to
+day 125 with an army of 398 (none before); from day 23 nothing is left
+to recruit.
+
 ## Tools in place
 
 | Tool | What it checks |
