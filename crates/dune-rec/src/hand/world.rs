@@ -146,8 +146,8 @@ fn conditions_of(m: &Machine) -> std::sync::Arc<Conditions> {
 /// The memory outside the story block the rules read and write, by
 /// offset and length: the day changed, the conversation record, the
 /// sentence's noted record, the sequence record, the clock's stops, the
-/// sky shown, the answers' mode, the talk's mode, the people's next
-/// states (a table of the game's), the map view's mode, the dialogue entry's hook, the
+/// sky shown, the answers' mode, the talk's mode, the visitors' troops
+/// (4756h..476Ch), the map view's mode, the dialogue entry's hook, the
 /// clock's steps waiting, the
 /// comm's caller, the trail's pattern, the
 /// map's latitude table and its
@@ -169,7 +169,7 @@ pub const EXTRAS: [(u16, u16); 25] = [
     (0x46e0, 1),
     (g::ANSWER_MODE, 1),
     (g::TALK_MODE, 1),
-    (0x144d, 0x10),
+    (g::CHARACTER_14_TROOP, 0x17),
     (0x46dd, 1),
     (g::COMM_CALLER, 1),
     (g::MOVE_TRAIL_PATTERN, 1),

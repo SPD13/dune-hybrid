@@ -210,6 +210,186 @@ fn move_party_here(w: &mut World, dx: u16, bx: u16) {
     }
 }
 
+/// `loc_02eb2` (the place's panel, drawn by `loc_02dbf`) at a place
+/// outside a sequence (`loc_02ec9`): the place noted ([47E6h], its bytes
+/// 0 and 1 + 0Ch at [11EDh], [11EFh]); the action list (`loc_02efb`:
+/// its buttons, display); unless on the way ([11C9h]) the place set up
+/// (`loc_03090`).
+fn place_panel(w: &mut World) -> Option<()> {
+    if w.byte(0x4774) != 0 {
+        return nm("the place's panel in a sequence");
+    }
+    let di = w.word(g::PLACE);
+    w.set_word(g::NOTED_RECORD, di);
+    w.set_word(0x11ed, w.byte(di) as u16);
+    w.set_word(0x11ef, w.byte(di + 1) as u16 + 0x0c);
+    if w.byte(0x11c9) == 0 {
+        set_up_place(w)?;
+    }
+    Some(())
+}
+
+/// `loc_03090`: the dialogue reset (`loc_098e6`: no first speaker; the
+/// rest display), the visitors placed (`loc_03127`), then the people here
+/// listed (`loc_03093`): none present, then each here out of the party
+/// (the first the first speaker) and each in it present ([12h] their
+/// bits; the list of their click boxes is display).
+pub fn set_up_place(w: &mut World) -> Option<()> {
+    w.set_word(FIRST_SPEAKER, 0);
+    reset_visitors(w)?;
+    w.update::<Progress>(|t| t.present = 0);
+    let pl = w.get::<PlayerAt>();
+    for party in [false, true] {
+        for i in 0..0x10u16 {
+            let si = g::CHARACTERS + 0x10 * i;
+            if w.word(si + 2) != pl.y || w.word(si) != pl.x || (w.byte(si + 0x0f) & 0x40 != 0) != party {
+                continue;
+            }
+            if !party && w.word(FIRST_SPEAKER) == 0 {
+                w.set_word(FIRST_SPEAKER, si);
+            }
+            let cl = w.byte(si + 0x0e) & 0x1f;
+            let bit = if cl < 16 { 1u16 << cl } else { 0 };
+            w.update::<Progress>(|t| t.present |= bit);
+        }
+    }
+    Some(())
+}
+
+/// `loc_03127`: the visitors (characters 0Ch..0Fh) away (7F80h), no
+/// troop slots; at a place each troop there marked (`loc_0316e`), in a
+/// palace (kind 21h) the smuggler (0Dh) with the player and visited
+/// (`loc_02318`); then the place described (`loc_0331e`).
+pub fn reset_visitors(w: &mut World) -> Option<()> {
+    w.set_byte(g::CHARACTER_15_SPECIAL_SLOT, 0);
+    w.set_byte(g::CHARACTER_15_TROOP_COUNT, 0);
+    for i in [15u16, 14, 13, 12] {
+        w.set_word(g::CHARACTERS + 0x10 * i + 2, 0x7f80);
+    }
+    let pl = w.get::<PlayerAt>();
+    if pl.y & 0xff != 0x80 {
+        return Some(());
+    }
+    let di = w.word(g::PLACE);
+    let mut n = w.byte(di + place::FIRST_TROOP);
+    let mut k = 0;
+    while n != 0 {
+        let t = super::native_troops::troop_number(n);
+        if t + super::world::troop::SIZE > STORY_END || k > 0x100 {
+            return nm("a walk past the tables");
+        }
+        k += 1;
+        troop_marker(w, t, di, pl.x, pl.y);
+        n = w.byte(t + super::world::troop::NEXT);
+    }
+    if w.byte(di + place::KIND) == 0x21 {
+        w.set_word(g::CHARACTERS + 0xd0, pl.x);
+        w.set_word(g::CHARACTERS + 0xd2, pl.y);
+        visit_smuggler(w, di)?;
+    }
+    super::native_step::describe_place(w, di)
+}
+
+/// `loc_0316e`: the troop `t` at the place `di` seen in the room DL
+/// (`dx`'s low byte) of its kind: 2; 3 for one with state bit 20h at a
+/// place of kind 28h up; 1 for one without it when [2Bh] (a Harkonnen
+/// troop without it is not seen). Seen: a Harkonnen one is the leader
+/// (character 0Ch, [4768h]; its flags' bit 4 the state's, the leader's
+/// motivation FFh with it or byte 15h, not asked yet); else one not
+/// yours (state 80h up) is the troop told about (0Eh, [4756h]); else the
+/// next of the slots at 4758h (character 0Fh; [476Ah] modulo 8 then one
+/// up, [476Bh] for troop 8E0h). The character goes to the player.
+fn troop_marker(w: &mut World, t: u16, di: u16, dx: u16, bx: u16) {
+    use super::world::troop;
+    let state = w.byte(t + troop::STATE);
+    let harkonnen = w.byte(t + troop::BYTE_10) & 0x80 != 0;
+    let mut ah = 2u8;
+    if state & 0x20 != 0 {
+        if w.byte(di + place::KIND) >= 0x28 {
+            ah = 3;
+        }
+    } else {
+        if harkonnen {
+            return;
+        }
+        if w.byte(g::HARKONNEN_PLACE) != 0 {
+            ah = 1;
+        }
+    }
+    if ah != dx as u8 {
+        return;
+    }
+    let (who, slot);
+    if harkonnen {
+        let bit = state & 0x10;
+        let al = if bit != 0 { 0xff } else { w.byte(t + 0x15) };
+        let f = g::CHARACTERS + 0xc0 + 0x0f;
+        w.set_byte(f, w.byte(f) & 0xef | bit);
+        w.update::<Situation>(|s| {
+            s.leader_asked = 0;
+            s.leader_motivation = al;
+        });
+        (who, slot) = (12u16, 0x4768u16);
+    } else if state >= 0x80 {
+        (who, slot) = (14, g::CHARACTER_14_TROOP);
+    } else {
+        let v = w.byte(g::CHARACTER_15_TROOP_COUNT) & 7;
+        w.set_byte(g::CHARACTER_15_TROOP_COUNT, v + 1);
+        if t == 0x8e0 {
+            w.set_byte(g::CHARACTER_15_SPECIAL_SLOT, v + 1);
+        }
+        (who, slot) = (15, g::CHARACTER_15_TROOPS + ((v as u16) << 1));
+    }
+    w.set_word(slot, t);
+    w.set_word(g::CHARACTERS + 0x10 * who, dx);
+    w.set_word(g::CHARACTERS + 0x10 * who + 2, bx);
+}
+
+/// `loc_02318`: the smuggler of the place `di` (its byte 0) made current
+/// (`loc_0235f`: character 0Dh's word 0Ch, its flags, patience, debt and
+/// the days of the debt); the days since its visit (1 the first time, it
+/// met then); no price, no answer; the item offered first, 0E8h + the
+/// time's low three bits modulo the kinds offered ([1141h]).
+fn visit_smuggler(w: &mut World, di: u16) -> Option<()> {
+    use super::{economy::Economy, phrase_args::PhraseArgs, smuggler_trade as st, smugglers};
+    let key = w.byte(di);
+    let mut si = g::SMUGGLERS;
+    let mut k = 0;
+    while w.byte(si) != key {
+        si += smugglers::SIZE;
+        k += 1;
+        if k > 0x20 {
+            return nm("no smuggler for the palace");
+        }
+    }
+    w.set_word(g::CHARACTERS + 0xd0 + 0x0c, si);
+    let debt = w.word(si + 0x0e);
+    let today = (w.time() >> 4) as u8;
+    let (flags, patience) = (w.byte(si + 2), w.byte(si + 1));
+    let dd = st::debt_days(today, w.byte(si + 0x10), debt);
+    w.update::<Progress>(|t| {
+        t.smuggler_flags = flags;
+        t.smuggler_debt = debt;
+        t.debt_days = dd;
+        t.smuggler_patience = patience;
+    });
+    let Some((offered, _)) = st::first_offer(w.word(0), w.byte(g::ITEMS_OFFERED)) else {
+        return nm("a smuggler with nothing offered");
+    };
+    let met = flags & smugglers::smuggler_flag::MET != 0;
+    let d = st::days_away(today, w.byte(si + 3), met);
+    if !met {
+        w.set_byte(si + 2, flags | smugglers::smuggler_flag::MET);
+    }
+    w.update::<Progress>(|t| t.smuggler_days_away = d);
+    w.update::<Economy>(|e| {
+        e.smuggler_price = 0;
+        e.answer = 0;
+    });
+    w.update::<PhraseArgs>(|a| a.slots[super::phrase_args::SMUGGLER_ITEM] = offered);
+    Some(())
+}
+
 /// `loc_02dbf` then `loc_02e52`'s scene (`loc_035ad`): the line's state
 /// and the first speaker cleared; at a Harkonnen place the night attack
 /// (not modelled); nothing talked here yet; the scene's flags reset, an
@@ -219,6 +399,7 @@ fn move_party_here(w: &mut World, dx: u16, bx: u16) {
 fn room_arrive(w: &mut World) -> Option<()> {
     w.set_byte(0x47a4, 0);
     w.set_word(FIRST_SPEAKER, 0);
+    place_panel(w)?;
     if w.get::<Progress>().harkonnen_place != 0 {
         w.set_byte(g::SKIP_HARKONNEN_TAKE, w.byte(g::SKIP_HARKONNEN_TAKE) | 1);
         return nm("the night attack at a Harkonnen place");
@@ -303,4 +484,10 @@ pub fn enter_location_check(w: &mut World, p: u16) -> Option<()> {
 }
 pub fn scene_sentence_check(w: &mut World, si: u16) -> Option<()> {
     scene_sentence(w, si)
+}
+pub fn set_up_place_check(w: &mut World) -> Option<()> {
+    set_up_place(w)
+}
+pub fn reset_visitors_check(w: &mut World) -> Option<()> {
+    reset_visitors(w)
 }

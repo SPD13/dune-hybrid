@@ -1703,6 +1703,10 @@ pub(super) fn pending_event_found(c: &mut Ctx, ret: u16) -> Result<bool, Bail> {
 /// 0Dh's place and position set to the player's and made current
 /// (`loc_02318`); then `loc_0331e`.
 pub fn reset_visitor_positions(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    super::world::checked(m, start, 0x3127, "reset visitors", |w, r| { let _ = &r; super::native_travel::reset_visitors_check(w) }, reset_visitor_positions_frame)
+}
+
+fn reset_visitor_positions_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x3127)?;
     let mut c = Ctx::new(m);
     let bx = c.player().y;
@@ -1788,6 +1792,10 @@ pub fn setup_3093_entry(m: &mut Machine, start: u16) -> Result<(), Bail> {
 
 /// `loc_03090`: `loc_098e6`, then [`setup_3093`].
 pub fn reset_dialogue_then_set_up_place(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    super::world::checked(m, start, 0x3090, "set up place", |w, r| { let _ = &r; super::native_travel::set_up_place_check(w) }, reset_dialogue_then_set_up_place_frame)
+}
+
+fn reset_dialogue_then_set_up_place_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x3090)?;
     let mut c = Ctx::new(m);
     c.run(start, 1)?;
