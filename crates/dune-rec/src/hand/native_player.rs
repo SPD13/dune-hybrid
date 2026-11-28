@@ -169,7 +169,8 @@ pub fn ship(w: &mut World, amount: u16) -> Option<()> {
 /// step: a demand waiting (flag 10h) is paid, in full when the spice
 /// allows, else with what there is; each troop of yours awaiting orders
 /// (job 2, not travelling, not started) is set mining (job 0) where it
-/// is; once a day each person present is talked to ([`talk_to_all`]) and
+/// is; once a day each person present is talked to ([`talk_to_all`]),
+/// someone elsewhere visited ([`visit_someone`]), and
 /// ([`recruit_somewhere`]) a troop not yet yours is asked to join where
 /// that is safe.
 pub fn policy(w: &mut World) -> Option<()> {
@@ -187,9 +188,55 @@ pub fn policy(w: &mut World) -> Option<()> {
     }
     if w.time() & 0x0f == 1 {
         talk_to_all(w)?;
+        visit_someone(w)?;
         recruit_somewhere(w)?;
     }
     Some(())
+}
+
+/// Whether the player can arrive at the place `p` safely: not the
+/// Harkonnens', and the battle check skipping it or no troops of either
+/// side there (no ending, no night attack).
+fn safe_place(w: &World, p: u16) -> Option<bool> {
+    use super::world::place;
+    let f = w.byte(p + place::FLAGS);
+    Some(f & super::game::location_flag::HARKONNEN == 0 && (super::native_day::skipped(w, p) || super::native_raids::sides(w, p)? == (0, 0)))
+}
+
+/// The policy's visit: the people out of the party (below 0Ch) at a
+/// discovered place, safe, other than the player's; the day's pick (the
+/// day modulo their count) flown to, its room walked to, and all there
+/// talked to.
+pub fn visit_someone(w: &mut World) -> Option<()> {
+    use super::world::place;
+    let here = w.word(g::PLACE);
+    let mut found: Vec<(u16, u8)> = Vec::new();
+    for n in 0..0x0cu16 {
+        let si = g::CHARACTERS + 0x10 * n;
+        let (x, y) = (w.word(si), w.word(si + 2));
+        if y & 0xff != 0x80 || w.byte(si + 0x0f) & 0x40 != 0 || y >> 8 == 0 {
+            continue;
+        }
+        let p = (y >> 8) * place::SIZE + place::FIRST - place::SIZE;
+        if p + place::SIZE > super::world::STORY_END || p == here {
+            continue;
+        }
+        if w.byte(p + place::FLAGS) & super::game::location_flag::UNDISCOVERED == 0 && safe_place(w, p)? {
+            found.push((p, x as u8));
+        }
+    }
+    if found.is_empty() {
+        return Some(());
+    }
+    let (p, room) = found[(w.time() >> 4) as usize % found.len()];
+    super::native_travel::travel(w, p)?;
+    if w.byte(g::COMM_CALLER) != 0 {
+        return Some(());
+    }
+    if room != 1 {
+        super::native_travel::move_room(w, room)?;
+    }
+    talk_here(w)
 }
 
 /// The policy's recruiting: the discovered places safe to arrive at (not
@@ -205,9 +252,7 @@ pub fn recruit_somewhere(w: &mut World) -> Option<()> {
     let mut p = place::FIRST;
     while p + place::SIZE <= super::world::STORY_END && w.word(p) != 0xffff {
         let f = w.byte(p + place::FLAGS);
-        let safe = f & super::game::location_flag::HARKONNEN == 0
-            && (super::native_day::skipped(w, p) || super::native_raids::sides(w, p)? == (0, 0));
-        if f & super::game::location_flag::UNDISCOVERED == 0 && safe {
+        if f & super::game::location_flag::UNDISCOVERED == 0 && safe_place(w, p)? {
             let mut n = w.byte(p + place::FIRST_TROOP);
             let mut k = 0;
             while n != 0 && k < 0x100 {
@@ -527,9 +572,40 @@ pub fn talk(w: &mut World, n: u16) -> Option<()> {
     super::native_script::talk_on(w).map(|_| ())
 }
 
-/// The policy's talks: each person present (below 0Ch), clicked, then
-/// its text clicked on while it says more (8 lines at most).
+/// The policy's talks: at a place, each of its rooms holding someone
+/// (below 0Ch, out of the party) walked to in turn (`room`), there each
+/// person present clicked, then its text clicked on while it says more
+/// (8 lines at most).
 pub fn talk_to_all(w: &mut World) -> Option<()> {
+    use super::player::PlayerAt;
+    let pl = w.get::<PlayerAt>();
+    if pl.y & 0xff != 0x80 {
+        return talk_here(w);
+    }
+    let mut rooms: Vec<u8> = Vec::new();
+    for n in 0..0x0cu16 {
+        let si = g::CHARACTERS + 0x10 * n;
+        let (x, y) = (w.word(si), w.word(si + 2));
+        if y == pl.y && x >> 8 == pl.x >> 8 && w.byte(si + 0x0f) & 0x40 == 0 && !rooms.contains(&(x as u8)) {
+            rooms.push(x as u8);
+        }
+    }
+    talk_here(w)?;
+    for r in rooms {
+        if r as u16 == w.get::<PlayerAt>().x & 0xff {
+            continue;
+        }
+        super::native_travel::move_room(w, r)?;
+        if w.get::<PlayerAt>().x & 0xff != r as u16 || w.byte(g::COMM_CALLER) != 0 {
+            break;
+        }
+        talk_here(w)?;
+    }
+    Some(())
+}
+
+/// The policy's talks in the room the player is in.
+fn talk_here(w: &mut World) -> Option<()> {
     for n in 0..0x0cu16 {
         if w.get::<super::progress::Progress>().present & (1 << n) == 0 {
             continue;

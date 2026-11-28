@@ -2049,6 +2049,19 @@ The bench's day 0 save is past the game's start-up step (`00B9h`, the
 phase change twice: the list's first two entries are said), so the run
 does not repeat it. The suite's 192 dialogue steps stay equal.
 
+The policy also visits: once a day, after talking in each room of its
+place that holds someone, it flies to a person out of the party at a
+discovered, safe place, walks to their room and talks there. Duncan's
+remark (action 0Fh, `loc_024a3`: before phase 10h bit 10h of [0FF7h];
+later the talk's end, [0C0h], [0BFh] and the message 0Bh at [0BEh]'s
+level, `loc_026da`) is modelled. From the day 0 save the story reaches
+phase 2 and stops there: Stilgar's next-phase entry holds, but his
+sietch (3D8h) is undiscovered. In the game a flight finds places on its
+way (`loc_040f9`, with someone in the party: the 9x9 cells around the
+position scanned, an undiscovered place whose phase has come and that
+lies within the heading's cone discovered, the guide's remark); the
+instant travel has no way to find them.
+
 ## Tools in place
 
 | Tool | What it checks |

@@ -212,11 +212,10 @@ fn entry_action(w: &mut World, action: u8, e: u16) -> Option<()> {
         1 => w.set_byte(conv::FLAG_47A5, 0xff),
         2 => w.set_byte(conv::FLAG_47A5, 0),
         8 => reward(w)?,
-        // `loc_0a172`: Jessica's remark counted; Duncan's (`loc_024a3`)
-        // not modelled.
+        // `loc_0a172`: Jessica's remark counted; Duncan's (`loc_024a3`).
         0x0f => match w.word(conv::TALKER) {
             1 => w.update::<Situation>(|s| s.desert_remarks = s.desert_remarks.wrapping_add(1)),
-            3 => return nm("Duncan's remark"),
+            3 => duncan_remark(w),
             _ => {}
         },
         7 => w.set_byte(conv::FLAG_47A5, 0x80),
@@ -1029,4 +1028,26 @@ pub fn talk_on(w: &mut World) -> Option<bool> {
         w.set_byte(conv::MODE, 0x20);
         si = w.word(0xaa76u16.wrapping_add(g << 1));
     }
+}
+
+
+/// `loc_024a3`, Duncan's remark: before phase 10h bit 10h of [0FF7h];
+/// then the talk's last entry (`loc_0a1e8`, [47A8h] one up), [0C0h] 0,
+/// bit 0 of [0BFh], and the message 0Bh at the level of [0BEh] + 7
+/// (`loc_024d2`: one for each of 1, 40h, 80h, 90h, FFh it is below; level
+/// 0Ch also [11BBh] one up), kept (`loc_026da`).
+fn duncan_remark(w: &mut World) {
+    if w.byte(g::GAME_PHASE) < 0x10 {
+        w.set_byte(0xff7, w.byte(0xff7) | 0x10);
+        return;
+    }
+    w.set_byte(conv::LAST_ENTRY, w.byte(conv::LAST_ENTRY).wrapping_add(1));
+    w.set_word(0xc0, 0);
+    w.set_byte(0xbf, w.byte(0xbf) | 1);
+    let v = w.byte(0xbe);
+    let level = [1u8, 0x40, 0x80, 0x90, 0xff].iter().filter(|&&k| v < k).count() as u8 + 7;
+    if level == 0x0c {
+        w.set_byte(0x11bb, w.byte(0x11bb).wrapping_add(1));
+    }
+    super::native_step::add_message(w, (level as u16) << 8 | 0x0b);
 }
