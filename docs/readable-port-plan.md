@@ -2122,8 +2122,10 @@ policy, 3000 steps (to day 187):
 | 20h | 24h | | 50h, 58h, 60h, 68h | the end on day 2 (the player's place fell) |
 
 The policy moves the story on from several unlocked stages by itself;
-from 50h on the player's palace is the Harkonnens' and the revisit ends
-the game, as the late stages expect a world the story would have built.
+from 50h on the player ends up at a place the Harkonnen place check
+holds and the revisit ends the game (why the place is held there is not
+traced yet; most likely the late stages expect a world the story would
+have built).
 
 ## Tools in place
 
