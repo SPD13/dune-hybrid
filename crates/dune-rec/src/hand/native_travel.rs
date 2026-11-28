@@ -545,3 +545,6 @@ pub fn move_room(w: &mut World, r: u8) -> Option<()> {
     w.update::<Progress>(|t| t.talk_reason = 5);
     enter_room_at(w, pl.x & 0xff00 | r as u16, pl.y)
 }
+pub fn place_panel_pub(w: &mut World) -> Option<()> {
+    place_panel(w)
+}

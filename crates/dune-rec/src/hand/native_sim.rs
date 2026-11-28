@@ -47,6 +47,12 @@ pub fn run_script(w: World, steps: u32, frames: u32, script: &[super::native_pla
 pub fn run_player(mut w: World, steps: u32, frames: u32, script: &[super::native_player::Timed], policy: bool) -> Run {
     let mut told = 0;
     let mut next = 0;
+    // The save loaded, the game draws the room: at a place its panel sets
+    // it up (`loc_02eb2`: the visitors, the people present); a save keeps
+    // none of that.
+    if w.word(6) & 0xff == 0x80 && super::native_travel::place_panel_pub(&mut w).is_none() {
+        return Run { world: w, steps: 0, stopped: Some(super::world::last_why()), told };
+    }
     for done in 0..steps {
         while let Some(a) = script.get(next) {
             if a.day > w.time() >> 4 {

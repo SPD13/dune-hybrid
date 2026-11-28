@@ -22,6 +22,8 @@
 //!   the person's sentence 5 or 6 may refuse;
 //! - `room R`: the player walks to room R of the place (its people have
 //!   their say first, and may stop it);
+//! - `talk PERSON`: a click on the person PERSON here (its talk started);
+//!   `next`: a click on the talk's text (it goes on);
 //! - `buy`: from the smuggler met (character 0Dh's), the next item it
 //!   has offered (`loc_02388`) and bought on credit (`loc_023e6`), into
 //!   the player's place's equipment (the script vouches for the visit).
@@ -44,6 +46,8 @@ pub enum Action {
     Travel(u16),
     Ask(u8),
     Room(u8),
+    Talk(u8),
+    Next,
 }
 
 /// A script's line: on day `day` (counted from 0, the time / 16), `action`.
@@ -74,8 +78,10 @@ pub fn parse(text: &str) -> Result<Vec<Timed>, String> {
             (Some("equip"), 4) => Action::Equip(num(f[2])? as u8, num(f[3])?),
             (Some("ask"), 3) => Action::Ask(num(f[2])? as u8),
             (Some("room"), 3) => Action::Room(num(f[2])? as u8),
+            (Some("talk"), 3) => Action::Talk(num(f[2])? as u8),
+            (Some("next"), 2) => Action::Next,
             (Some("travel"), 3) => Action::Travel(u16::from_str_radix(f[2], 16).map_err(|_| err("a place (hex)"))?),
-            _ => return Err(err("an action (ship, job, go, recruit, buy, equip, travel, ask, room)")),
+            _ => return Err(err("an action (ship, job, go, recruit, buy, equip, travel, ask, room, talk, next)")),
         };
         out.push(Timed { day, action });
     }
@@ -96,6 +102,8 @@ pub fn act(w: &mut World, a: &Action) -> Option<()> {
         Action::Travel(p) => super::native_travel::travel(w, p),
         Action::Ask(n) => ask(w, n as u16),
         Action::Room(r) => super::native_travel::move_room(w, r),
+        Action::Talk(n) => talk(w, n as u16),
+        Action::Next => talk_next(w).map(|_| ()),
         Action::Buy => {
             if open_deal(w)? {
                 buy_on_credit(w);
@@ -161,8 +169,9 @@ pub fn ship(w: &mut World, amount: u16) -> Option<()> {
 /// step: a demand waiting (flag 10h) is paid, in full when the spice
 /// allows, else with what there is; each troop of yours awaiting orders
 /// (job 2, not travelling, not started) is set mining (job 0) where it
-/// is; once a day ([`recruit_somewhere`]) a troop not yet yours is asked
-/// to join where that is safe.
+/// is; once a day each person present is talked to ([`talk_to_all`]) and
+/// ([`recruit_somewhere`]) a troop not yet yours is asked to join where
+/// that is safe.
 pub fn policy(w: &mut World) -> Option<()> {
     let e = w.get::<Economy>();
     if e.shipment_flags & 0x10 != 0 && e.spice > 0 {
@@ -177,6 +186,7 @@ pub fn policy(w: &mut World) -> Option<()> {
         t += super::world::troop::SIZE;
     }
     if w.time() & 0x0f == 1 {
+        talk_to_all(w)?;
         recruit_somewhere(w)?;
     }
     Some(())
@@ -376,7 +386,7 @@ pub fn ask(w: &mut World, n: u16) -> Option<()> {
 }
 
 /// `loc_095c1`: the troop told about asked to join: the talk's reason
-/// [23h] 2 when the spice ([0ACh]) is 1000 up and a quarter of 64h less
+/// [23h] 2 when the Harkonnens' army ([0ACh]) is 1000 up and a quarter of 64h less
 /// [29h] is above [36h], else 0; then [`ask_to_come`].
 fn ask_troop(w: &mut World) -> Option<()> {
     let mut ah = 0;
@@ -494,4 +504,52 @@ fn stamp_record_time(w: &mut World, si: u16, bx: u16) {
     if w.time().wrapping_sub(other) >= 2 {
         w.set_word(si + 8 + bx, w.time());
     }
+}
+
+/// A click on the person `n` here (`loc_09215`, its record's handler,
+/// the stubs at 92F2h): the leader (0Ch) and the troops (0Fh) not
+/// modelled; the troop told about described first (`loc_031f6`); then
+/// `loc_093aa`: the talker, the speaker started (`loc_093df`),
+/// and the talk (`loc_09472`). (The portrait, the lips, the screen and
+/// the number part's [47E1h]: display.)
+pub fn talk(w: &mut World, n: u16) -> Option<()> {
+    if n >= 0x10 || w.get::<super::progress::Progress>().present & (1 << n) == 0 && n < 0x0c {
+        return nm("talking to one not here");
+    }
+    match n {
+        0x0c | 0x0f => return nm("the leader's or a troop's talk"),
+        0x0d | 0x0e if w.word(g::CHARACTERS + 0x10 * n + 2) & 0xff != 0x80 => return nm("talking to one not here"),
+        0x0e => super::native_script::describe_troop(w, w.word(g::CHARACTER_14_TROOP))?,
+        _ => {}
+    }
+    w.set_word(0x47c4, n);
+    super::native_script::start_speaker_pub(w, n);
+    super::native_script::talk_on(w).map(|_| ())
+}
+
+/// The policy's talks: each person present (below 0Ch), clicked, then
+/// its text clicked on while it says more (8 lines at most).
+pub fn talk_to_all(w: &mut World) -> Option<()> {
+    for n in 0..0x0cu16 {
+        if w.get::<super::progress::Progress>().present & (1 << n) == 0 {
+            continue;
+        }
+        talk(w, n)?;
+        for _ in 0..8 {
+            if !talk_next(w)? {
+                break;
+            }
+        }
+    }
+    Some(())
+}
+
+/// A click on the talk's text: the talk goes on from the entry pending
+/// (`loc_09472`). Whether a line was said.
+pub fn talk_next(w: &mut World) -> Option<bool> {
+    let n = w.word(0x47c4);
+    if n >= 0x10 {
+        return nm("no talk going on");
+    }
+    super::native_script::talk_on(w)
 }

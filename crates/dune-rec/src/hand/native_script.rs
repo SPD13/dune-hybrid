@@ -140,13 +140,19 @@ fn phase_change_step(w: &mut World) -> Option<()> {
 /// nothing. Its action (`loc_0a03f`, the table at CS:A107h), then
 /// marked said and noted in the book.
 fn say_entry(w: &mut World, list: u16) -> Option<bool> {
+    say_entry_next(w, list).map(|(said, _)| said)
+}
+
+/// [`say_entry`], with where the list goes on (SI after `loc_09f9e`):
+/// past the entry said (FFFFh when it was the last, [47A8h]), or its end.
+pub fn say_entry_next(w: &mut World, list: u16) -> Option<(bool, u16)> {
     speaker_mood(w);
     w.set_word(conv::APPEND_AT, TEXT_BUFFER);
     let mut e = list;
     for _ in 0..4000 {
         let head = w.word(e);
         if head == 0xffff {
-            return Some(false);
+            return Some((false, e));
         }
         let [flags, cond] = head.to_le_bytes();
         let said_once = flags & 0x80 != 0 && flags & 0x40 == 0;
@@ -156,9 +162,9 @@ fn say_entry(w: &mut World, list: u16) -> Option<bool> {
         }
         let high = w.byte(e.wrapping_add(2)).rotate_left(2) & 3;
         if condition(w, (high as u16) << 8 | cond as u16)? {
-            entry_said(w, e)?;
+            let last = entry_said(w, e)?;
             after_entry(w)?;
-            return Some(true);
+            return Some((true, if last { 0xffff } else { e.wrapping_add(4) }));
         }
         e = e.wrapping_add(4);
     }
@@ -168,9 +174,9 @@ fn say_entry(w: &mut World, list: u16) -> Option<bool> {
 /// `loc_0a03f` for the entry `e` (no phrase resumed): its action, then,
 /// for an entry of kind bits 0Ch not said before, its number and speaker
 /// noted in the book; marked said; the speaker's line said.
-fn entry_said(w: &mut World, e: u16) -> Option<()> {
+fn entry_said(w: &mut World, e: u16) -> Option<bool> {
     if w.word(conv::PHRASE_RESUME) != 0 {
-        return Some(());
+        return Some(false);
     }
     let action = w.byte(e) & 0x0f;
     if action != 0 {
@@ -192,8 +198,9 @@ fn entry_said(w: &mut World, e: u16) -> Option<()> {
     }
     w.update::<Progress>(|t| t.speaker_said_line = 0xff);
     w.set_byte(e, flags | 0x80);
+    let last = w.byte(conv::LAST_ENTRY) != 0;
     w.set_byte(conv::LAST_ENTRY, 0);
-    Some(())
+    Some(last)
 }
 
 /// The entries' actions (CS:A107h by the action - 1) the phase change
@@ -216,7 +223,8 @@ fn entry_action(w: &mut World, action: u8, e: u16) -> Option<()> {
         // `loc_0a1e8`: the last entry counted.
         6 => w.set_byte(conv::LAST_ENTRY, w.byte(conv::LAST_ENTRY).wrapping_add(1)),
         // `loc_0a219`: unless said, the next phase (its days 0, the phase
-        // change's step again; phase 1's own start not modelled).
+        // change's step again; reaching phase 1 its start, `loc_0100b`:
+        // [100Bh] 1).
         0x0b => {
             if !said {
                 let p = w.byte(g::GAME_PHASE).wrapping_add(1);
@@ -224,7 +232,7 @@ fn entry_action(w: &mut World, action: u8, e: u16) -> Option<()> {
                 w.set_byte(0xff, 0);
                 on_phase_change(w)?;
                 if w.byte(g::GAME_PHASE) == 1 {
-                    return nm("phase 1's start");
+                    w.set_byte(0x100b, 1);
                 }
             }
         }
@@ -971,4 +979,54 @@ pub fn speaker_sentence(w: &mut World, k: u16) -> Option<bool> {
     let said = say_entry(w, list)?;
     w.set_word(conv::MODE, mode);
     Some(said)
+}
+
+/// `loc_09472`, a click's talk with the speaker (started, `loc_093df`):
+/// the speaker's record (`loc_09f40`), [1Bh] 0; from the entry pending
+/// ([47BAh]) or the speaker's group ([47BEh]) the first entry said
+/// (`loc_09f9e`), the group one up while none (to its fourth), the entry
+/// after it pending; the smuggler (0Dh) saying none starts over in his
+/// first group in mode 20h. Saying none the talk ends (`loc_0d2e2`:
+/// display). Whether a line was said (none once the last was, FFFFh
+/// pending).
+pub fn talk_on(w: &mut World) -> Option<bool> {
+    text_setup(w)?;
+    w.set_byte(0x1b, 0);
+    if w.word(0x47b6) != 0 {
+        return nm("the text going on to its next page");
+    }
+    let mut si = w.word(0x47ba);
+    // FFFFh: the last entry was said (action 6), the talk is over; the
+    // original would read on at DS:FFFFh, which a talk then started again
+    // never meets.
+    if si == 0xffff {
+        return Some(false);
+    }
+    if si == 0 {
+        si = w.word(0xaa76u16.wrapping_add(w.word(0x47be) << 1));
+    }
+    let mut again = w.word(conv::TALKER) == 0x0d;
+    loop {
+        while si != 0xff {
+            let (said, next) = say_entry_next(w, si)?;
+            w.set_word(0x47ba, next);
+            if said {
+                return Some(true);
+            }
+            let g = w.word(0x47be).wrapping_add(1);
+            w.set_word(0x47be, g);
+            if g & 3 == 0 {
+                break;
+            }
+            si = w.word(0xaa76u16.wrapping_add(g << 1));
+        }
+        if !again {
+            return Some(false);
+        }
+        again = false;
+        let g = (if si == 0xff { w.word(0x47be) } else { si }) & 0xf8;
+        w.set_word(0x47be, g);
+        w.set_byte(conv::MODE, 0x20);
+        si = w.word(0xaa76u16.wrapping_add(g << 1));
+    }
 }

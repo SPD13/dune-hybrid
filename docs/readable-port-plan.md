@@ -2012,7 +2012,7 @@ person's sentence 5 (`loc_09f31`), whose entries may refuse; then the
 party's bit 40h, its time stamped, [10h]); in it asked to leave
 (`loc_09533`, sentence 6; Stilgar's case in phase 5Dh, `loc_01e01`);
 the troop told about asked to join (`loc_095c1`: the talk's reason 2
-with the spice at 1000 and the charisma's quarter margin, then as to
+with the Harkonnens' army ([0ACh]) at 1000 up and the quarter of 64h less [29h] above [36h], then as to
 come; it joins, `loc_066ce`, the place's people listed again, troop
 8E0h's motivation and [36h] 18h up, [476Ch]). The Harkonnen leader's
 button (`loc_09584`) is not modelled. The button handlers are not
@@ -2027,6 +2027,27 @@ anyone's, walks to that troop's room and asks it to join; the joined
 troops are then set mining. From the day 0 save 2000 steps now run to
 day 125 with an army of 398 (none before); from day 23 nothing is left
 to recruit.
+
+**Talking** (2026-11-28). `talk PERSON` is a click on a person here
+(`loc_09215`: the handler in its record's word 4, the stubs at 92F2h:
+`loc_093aa` with the person's number; the troop told about described
+first): the talker, the speaker started (`loc_093df`) and the talk,
+`loc_09472`: the speaker's record, [1Bh] 0, from the entry pending
+([47BAh]) or the speaker's group ([47BEh]) the first entry said,
+trying the groups up to the fourth; the entry after it left pending
+(FFFFh after the last, action 6: the talk is over). The smuggler saying
+nothing starts over in his first group, in mode 20h. `next` is a click
+on the talk's text (the talk goes on from the entry pending). The native
+entry search now gives back where its list goes on, as `loc_09f9e`
+leaves SI. The leader's (0Ch) and the troop slots' (0Fh) talks are not
+modelled. A simulated run first sets up the room the save is in, as the
+game's drawing of it after loading does (the people present, the
+visitors). Phase 1's start (`loc_0100b`, [100Bh] 1) is modelled. The
+policy talks to everyone present once a day before its recruiting: from
+the day 0 save the story moves on to phase 1 (it stayed at 0 before).
+The bench's day 0 save is past the game's start-up step (`00B9h`, the
+phase change twice: the list's first two entries are said), so the run
+does not repeat it. The suite's 192 dialogue steps stay equal.
 
 ## Tools in place
 
