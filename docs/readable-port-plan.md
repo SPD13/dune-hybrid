@@ -2097,6 +2097,18 @@ by day 125. No entry nor code takes phase 3 on (no set_game_phase of 4;
 the lists' entries for phase 4 on need it), so phase 3's way out is
 still to find, best on the running original.
 
+**Phase 3's way out, found on the running original** (2026-12-01,
+dune-remake's `tools/autoplay`, by input only; docs/autoplay-route.md
+there): with a companion in the party, a flight from Carthag-Tuek to the
+desert eastwards (the destination map clicked away from the markers)
+has the companion spot a sietch ("It looks like a sietch, there on the
+left", "GO TOWARDS THIS PLACE"): place 02A4h (kind 8, index 16). Its
+chief, the stillsuit maker, gives the stillsuits; his entry raises the
+phase 3 -> 4. The policy never discovers that sietch, since it only
+travels between known places: a desert flight with its discovery is the
+missing step. (2 -> 3 was confirmed there too: Carthag-Tuek's chief,
+our troop, written at 1000:A21E.)
+
 **Story stages unlocked as starting points** (2026-11-28). The script
 action `phase PP` moves the story on artificially, each phase in turn
 as the game reaches it: the phases it sets through `set_game_phase`
