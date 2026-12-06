@@ -517,7 +517,7 @@ Emptying after generating, when a take is already liked, is deliberate. `img2img
 |---|---|---|---|
 | Throne room (`room97`) | first take, emptied by the model | 2 guards (`game2`: the game pose in the natural stance, weight on one leg), a hawk over each door, `throne` light and the blending grade | Guards redone 2026-12-05 at the user's request (natural stance, blended into the room's light), shown in play and behind Leto in the intro; to review. The plate with the earlier guards is `img2img/room97-archive/room97-banana_pro-placed-game-pose.png` |
 | Dining hall (`room98`) | first take with the throne room as style reference, emptied (guards, hawks, two extra chair backs) | 4 guards (`crossed`: arms crossed, the rifle flat on the back, the game's own pose here; turned to the middle), the hawk pair over the door, `throne` light and the blending grade | Guards redone 2026-12-05 at the user's request, shown in play and behind Jessica in the intro; to review. The near guards float a little over the floor. The depth map and furniture mask are the earlier ones (the furniture did not change). The plate with the earlier guards is in `img2img/room98-archive/` |
-| Armoury (`room21`) | first take, guard left out by the prompt, red style | 1 guard (`game`) right of the vault door, `armoury` light, red tint | To review |
+| Armoury (`room21`) | first take, guard left out by the prompt, red style | 1 guard (`crossed`, as the 1992 sprite: arms crossed, the rifle on his back, turned to the vault door) right of the vault door, `armoury` light (the room's red as the ambient colours), red tint and the blending grade | Guard redone 2026-12-05 at the user's request; to review. The plate with the earlier guard is in `img2img/room21-archive/` |
 | Communications room (`room38`) | first take, violet style | none in this room | To review |
 | Corridor (`room93`) | from the drawn guide, throne room and dining hall as style references, the first take as look reference | none in this room | To review. Straight and on one level, as the user asked; darker than the first take (marble floor, little purple left in the ceiling); pier spacing and banner places are the guide's reading of the 1992 picture |
 | Entry with the stillsuit bays (`room58`) | first take, green style | none in this room | To review. The three recessed bays on each side are what matters here (user: they hold the stillsuits later); the prompt names them first and asks for them empty. All six are there with their consoles and ceiling lights; the nearest one on each side is cut by the picture's edge, as in 1992, and the bays are fairly shallow |
@@ -547,7 +547,7 @@ The other takes of the throne room (the other models, the three style variants f
 
 **Open.**
 - **The plates are the masters.** Nothing regenerates them: the pictures are game-derived and are in no repo, so `img2img/room*-banana_pro*.png` must be kept with the studio folder's backups.
-- The crossed-arms pose (`crossed`) for the armoury guard (the dining hall has it), and feet that sit on the floor when he is seen three-quarter.
+- Feet that sit on the floor when a guard is seen three-quarter.
 - The weak sietch rooms (117, 119, 120, 121, 123), and the cliff tops of 222.
 - The Google route for the empty, fix, style-reference and guide steps, and batches for rooms with an erase, a guide or references.
 - A guard standing behind furniture will need the depth occlusion of `dining.html`; none of these rooms did.
