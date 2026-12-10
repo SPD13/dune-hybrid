@@ -4,9 +4,9 @@ import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
 // Dev server only: /dev/<file> serves the local game files for automated
-// tests (`?devfiles`). Set DUNE_DIR or default to ../../Cryogenic/dune.
+// tests (`?devfiles`). Set DUNE_DIR or default to ../../Cryogenic-Web.
 function devFiles(): Plugin {
-  const dir = process.env.DUNE_DIR ?? resolve(__dirname, "../../Cryogenic/dune");
+  const dir = process.env.DUNE_DIR ?? resolve(__dirname, "../../Cryogenic-Web");
   return {
     name: "dev-game-files",
     apply: "serve",

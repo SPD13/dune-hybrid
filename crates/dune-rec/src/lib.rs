@@ -5,7 +5,7 @@
 //!
 //! ```sh
 //! cargo run --release -p lift -- --exe GAME/DNCDPRG.EXE \
-//!     --lst ../Cryogenic/doc/DNCDPRG.lst --cov cov-*.txt \
+//!     --lst ../dune-lift/DNCDPRG.lst --cov cov-*.txt \
 //!     --out crates/dune-rec/src/generated.rs
 //! ```
 //!

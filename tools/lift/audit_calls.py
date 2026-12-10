@@ -12,7 +12,7 @@ names the instruction decides. Prints each mismatch.
 import re, glob, collections, os, sys
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
-LST = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('LST', os.path.join(REPO, '..', 'Cryogenic', 'doc', 'DNCDPRG.lst'))
+LST = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('LST', os.path.join(os.environ.get('LIFT_DATA', os.path.join(REPO, '..', 'dune-lift')), 'DNCDPRG.lst'))
 HAND = os.path.join(REPO, 'crates', 'dune-rec', 'src', 'hand', '*.rs')
 L = open(LST, encoding='latin1').read().splitlines()
 lab = re.compile(r'^seg000:([0-9a-f]{4})  (\w+):\s*(?:; CODE XREF: (.*))?')

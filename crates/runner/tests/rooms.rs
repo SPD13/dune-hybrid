@@ -1,5 +1,5 @@
 //! The room harness (`dune-run --rooms`) against the real game (needs the
-//! game files; set DUNE_DIR, default ../Cryogenic/dune): after skipping the
+//! game files; set DUNE_DIR, default ../Cryogenic-Web): after skipping the
 //! intro and walking to the balcony, every location's rooms are drawn; each
 //! room the game drew while playing must be among them, pixel for pixel, and
 //! every drawing call must match the driver (`GFX_VERIFY`).
@@ -9,7 +9,7 @@
 use std::{path::PathBuf, process::Command};
 
 fn game_dir() -> PathBuf {
-    std::env::var_os("DUNE_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Cryogenic/dune"))
+    std::env::var_os("DUNE_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Cryogenic-Web"))
 }
 
 #[test]

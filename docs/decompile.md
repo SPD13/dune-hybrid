@@ -6,7 +6,7 @@ remains (the roadmap's "override mechanism"). No full playthrough is needed:
 the work is driven by measured coverage and automated checks.
 
 **Clean-room rule.** Inputs are only the executable's own bytes, the
-annotated listing (`../Cryogenic/doc/DNCDPRG.lst`), the running original
+annotated listing (`../dune-lift/DNCDPRG.lst`, a copy of Cryogenic's `doc/DNCDPRG.lst`), the running original
 and Cryogenic's sources; never dune-re's game logic.
 
 **Never commit generated code.** `crates/dune-rec/src/generated.rs` is
@@ -48,7 +48,7 @@ crates/dune-rec/src/hand/: readable ports, replacing generated routines
 dune-run --dir GAME --cmd "ADP220 SBP2227 ENG" --seconds 2400 \
     --events "61.5:key:1:1,61.6:key:1:0" --monkey 12:66:0.6 --coverage cov-m12.txt
 dune-run ... --phase-ladder 70:14 --coverage cov-ladder.txt
-python tools/coverage.py --lst ../Cryogenic/doc/DNCDPRG.lst cov-*.txt
+python tools/coverage.py --lst ../dune-lift/DNCDPRG.lst cov-*.txt
 ```
 
 - `--coverage FILE` (`pc::coverage`): every seg000 instruction start
@@ -84,7 +84,7 @@ routine**.
 
 ```sh
 cargo run --release -p lift -- --exe GAME/DNCDPRG.EXE \
-    --lst ../Cryogenic/doc/DNCDPRG.lst --out crates/dune-rec/src/generated.rs cov-*.txt
+    --lst ../dune-lift/DNCDPRG.lst --out crates/dune-rec/src/generated.rs cov-*.txt
 ```
 
 - Decodes seg000 from the EXE's bytes (relocations applied for load

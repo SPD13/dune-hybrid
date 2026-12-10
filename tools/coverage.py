@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Join `dune-run --coverage` files with the DNCDPRG.lst listing.
 
-    python tools/coverage.py --lst ../Cryogenic/doc/DNCDPRG.lst cov1.txt [cov2.txt ...]
+    python tools/coverage.py --lst ../dune-lift/DNCDPRG.lst cov1.txt [cov2.txt ...]
 
 Several coverage files are merged (union). The report shows:
 - how many of the listing's seg000 instructions ran, overall and per routine

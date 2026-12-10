@@ -14,7 +14,7 @@ import re
 import sys
 
 repo = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
-lst = sys.argv[1] if len(sys.argv) > 1 else os.path.join(repo, '..', 'Cryogenic', 'doc', 'DNCDPRG.lst')
+lst = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('LST', os.path.join(os.environ.get('LIFT_DATA', os.path.join(repo, '..', 'dune-lift')), 'DNCDPRG.lst'))
 gen = open(os.path.join(repo, 'crates/dune-rec/src/generated.rs'), encoding='utf-8').read()
 table = re.search(r'pub static ROUTINES[^=]*=\s*&\[(.*?)\];', gen, re.S).group(1)
 entries = sorted(int(a, 16) for a in re.findall(r'\(0x([0-9a-f]+),', table))

@@ -4,7 +4,7 @@
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 LIFT_DATA=${LIFT_DATA:-$REPO/../dune-lift}
 GAME=${GAME:-$REPO/../Cryogenic-Web}
-LST=${LST:-$REPO/../Cryogenic/doc/DNCDPRG.lst}
+LST=${LST:-$LIFT_DATA/DNCDPRG.lst}
 HAND_TARGET=${HAND_TARGET:-$REPO/target-hand}     # with the interpreter
 NOINT_TARGET=${NOINT_TARGET:-$REPO/target-noint}  # without it
 RUN_HAND=$HAND_TARGET/release/dune-run

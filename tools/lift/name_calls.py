@@ -27,7 +27,7 @@ import sys
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
 HAND = os.path.join(REPO, 'crates', 'dune-rec', 'src', 'hand')
-LST = os.path.join(REPO, '..', 'Cryogenic', 'doc', 'DNCDPRG.lst')
+LST = os.environ.get('LST', os.path.join(os.environ.get('LIFT_DATA', os.path.join(REPO, '..', 'dune-lift')), 'DNCDPRG.lst'))
 
 
 def main():
