@@ -1,5 +1,5 @@
 //! Snapshot round trip on the real game (needs the game files; set DUNE_DIR,
-//! default ../Cryogenic/dune): a run interrupted by save/restore must end in
+//! default ../Cryogenic-Web): a run interrupted by save/restore must end in
 //! exactly the same machine state as an uninterrupted one.
 //!
 //!     cargo test -p pc --release -- --ignored snapshot
@@ -11,7 +11,7 @@ use pc::{Machine, fs::MemFs};
 fn game_dir() -> PathBuf {
     std::env::var_os("DUNE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Cryogenic/dune"))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Cryogenic-Web"))
 }
 
 fn machine() -> Machine {

@@ -1,5 +1,5 @@
 //! Reference HD compositor on scripted scenes (needs the game files; set
-//! DUNE_DIR, default ../Cryogenic/dune). For each scene: every HD pixel's
+//! DUNE_DIR, default ../Cryogenic-Web). For each scene: every HD pixel's
 //! block depicts the screen's pixel, under 5% of the screen falls back to
 //! low resolution, and the HD image matches its golden hash.
 //!
@@ -16,7 +16,7 @@ use pc::{
 };
 
 fn game_dir() -> PathBuf {
-    std::env::var_os("DUNE_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Cryogenic/dune"))
+    std::env::var_os("DUNE_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Cryogenic-Web"))
 }
 
 fn regs(c: &DriverCall) -> Regs {

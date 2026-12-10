@@ -570,7 +570,7 @@ On the scripted palace and dialogue scenes, 99–100% of the screen comes from H
 cargo test --release
 ```
 
-**Snapshot round trip on the real game.** Needs the game files: set `DUNE_DIR`, otherwise it looks in `../Cryogenic/dune`.
+**Snapshot round trip on the real game.** Needs the game files: set `DUNE_DIR`, otherwise it looks in `../Cryogenic-Web`.
 
 ```sh
 cargo test -p pc --release -- --ignored snapshot
@@ -611,7 +611,7 @@ python3 ../tools/sst-compact.py
 cd .. && cargo test -p cpu --release -- --ignored single_step
 ```
 
-**Automated browser runs:** in development, `http://localhost:5174/?devfiles` imports the game files from `../../Cryogenic/dune` (or `$DUNE_DIR`) through a route that exists only on the dev server. Game files are never part of a build.
+**Automated browser runs:** in development, `http://localhost:5174/?devfiles` imports the game files from `../../Cryogenic-Web` (or `$DUNE_DIR`) through a route that exists only on the dev server. Game files are never part of a build.
 
 **Trailer:** `http://localhost:5174/?devtrailer` records the project trailer (`web/src/dev/trailer.ts`). It plays one scripted run of the game, stepping it frame by frame. Every frame goes through the app's own renderer, with the game files and the HD pack imported in that browser, and ffmpeg encodes it to `out/trailer/trailer.mp4`. Add `&stills` to check the storyboard with one still per second, or use `?devtrailer&thumb` to render the thumbnail. The output stays out of git because it shows the game's art.
 

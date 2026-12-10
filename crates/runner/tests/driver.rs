@@ -2,7 +2,7 @@
 //! every sprite of every sheet in DUNE.DAT is drawn by the real driver (slot
 //! 5 at several positions and flips, slot 6 with clip rectangles, slot 35
 //! scaled) and by the model, and the target buffers must be identical.
-//! Needs the game files (DUNE_DIR, default ../Cryogenic/dune).
+//! Needs the game files (DUNE_DIR, default ../Cryogenic-Web).
 //!
 //!     cargo test -p runner --release -- --ignored driver
 
@@ -16,7 +16,7 @@ use pc::{
 };
 
 fn game_dir() -> PathBuf {
-    std::env::var_os("DUNE_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Cryogenic/dune"))
+    std::env::var_os("DUNE_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Cryogenic-Web"))
 }
 
 /// Where test sprites are copied (top of conventional memory, unused by

@@ -1,6 +1,6 @@
 //! Headless runner for development and regression checks.
 //!
-//!     dune-run --dir ../Cryogenic/dune --seconds 30 --shot-every 2 --out out
+//!     dune-run --dir ../Cryogenic-Web --seconds 30 --shot-every 2 --out out
 //!
 //! Boots DNCDPRG.EXE from `--dir` (DUNE.DAT alongside), runs for the given
 //! virtual time and writes PNG screenshots plus a log summary.
