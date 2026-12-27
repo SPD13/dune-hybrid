@@ -1167,13 +1167,14 @@ pub(super) fn keyboard_move(c: &mut Ctx) -> Result<(), Bail> {
     let found = frame(c, 2) & 0x8000 == 0;
     if found {
         let (x, y) = (frame(c, 4), frame(c, 6));
+        c.run(0xe03d, 2 + 8)?;
         let t = c.timer();
-        c.run(0xe03d, 2 + 9 + 2)?;
         c.set_byte(g::KEY_SPACE, 0);
         c.set_word(g::GLIDE_TARGET, x);
         c.set_word(g::GLIDE_TARGET + 2, y);
         c.set_byte(g::GLIDE_STEPS, 0x64);
         c.set_reg(AX, t);
+        c.run(0xe061, 1 + 2)?;
         c.set_byte(g::GLIDE_TIME, t as u8);
     } else {
         c.run(0xe03d, 2 + 2)?;
@@ -1218,17 +1219,17 @@ fn glide(c: &mut Ctx, dx: u16, bx: u16) -> Result<(), Bail> {
         }
     }
     // The ticks since the last step, at most 8.
+    c.run(0xdfb7, n + 1)?; // ..., mov al
     let t = c.timer() as u8;
+    c.set_reg(DX, dx & 0xff00 | dl as u16);
+    c.set_reg(BX, bx & 0xff00 | bl as u16);
+    c.set_reg8(r8::AL, t);
     let last = c.byte(GLIDE_LAST_TICK);
     let d = t.wrapping_sub(last);
     let capped = d >= 8;
     let cl = if capped { 8 } else { d };
-    // mov al, mov ah, xchg, sub, cmp, jb, [mov al, 8]; mov cl, mov si,
-    // mov al, call
-    n += 6 + capped as u32 + 4;
-    c.run(0xdfb7, n)?;
-    c.set_reg(DX, dx & 0xff00 | dl as u16);
-    c.set_reg(BX, bx & 0xff00 | bl as u16);
+    // mov ah, xchg, sub, cmp, jb, [mov al, 8]; mov cl, mov si, mov al, call
+    c.run(0xe216, 5 + capped as u32 + 4)?;
     c.set_byte(GLIDE_LAST_TICK, t);
     c.set_reg(AX, (last as u16) << 8 | dl as u16);
     c.set_reg8(r8::CL, cl);
@@ -1253,3 +1254,33 @@ const SCORERS: u16 = 0xdfa7;
 /// The current UI elements: a count, then 0Eh-byte records.
 const UI_ELEMENTS: u16 = 0x1ae4;
 const GLIDE_LAST_TICK: u16 = 0xdc50;
+
+/// `loc_0d410`: the panel's entry under the pointer lit
+/// (`highlight_hovered_text_action_item` at the mouse).
+pub fn highlight_under_mouse(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0xd410)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 3)?;
+    let (x, y) = (c.word(g::MOUSE_X), c.word(g::MOUSE_Y));
+    c.set_reg(DX, x);
+    c.set_reg(BX, y);
+    c.jump(entry::HIGHLIGHT_HOVERED_TEXT_ACTION_ITEM)
+}
+
+/// `loc_0d423` and `loc_0d429`: the menu SI scrolled on by four entries
+/// (its first byte 10h up), or back to its start; drawn again.
+pub fn scroll_menu(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    let mut c = Ctx::new(m);
+    let menu = c.reg(SI);
+    let first = match start {
+        0xd423 => {
+            let first = c.byte(menu);
+            pure::add(B, first as u16, 0x10) as u8
+        }
+        0xd429 => 0,
+        _ => return Err(Bail),
+    };
+    c.run(start, 2)?;
+    c.set_byte(menu, first);
+    c.jump(entry::REDRAW_UI_SLOTS)
+}

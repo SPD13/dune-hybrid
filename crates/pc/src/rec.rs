@@ -203,6 +203,17 @@ pub struct Rec {
     /// The stretches found different (start, end), each reported once.
     stretch_bad: std::collections::BTreeSet<(u16, u16)>,
     pub stretches_checked: u64,
+    /// `REC_LIVE=N`: under `--rec on`, the original stepped beside the
+    /// first N runs of every stretch (on a scratch CPU, its writes kept
+    /// aside), and the port's state at the stretch's end compared with it:
+    /// CS:IP, the registers and flags read later, what it wrote. Unlike the
+    /// shadow check's, this reaches what a port does after a wait, where a
+    /// replay gives up ([`Machine::live_check`]).
+    live_max: u32,
+    live: Option<Box<Live>>,
+    /// By stretch (start, length): how often started, and checked.
+    pub live_runs: std::collections::BTreeMap<(u16, u32), (u32, u32)>,
+    live_bad: std::collections::BTreeSet<(u16, u16)>,
     busy: bool,
     /// Shadow mode: calls in progress, innermost last.
     pending: Vec<Pending>,
@@ -238,6 +249,10 @@ pub struct Rec {
     /// the generated code's bail (it sets IP to its block) must not
     /// change. Put back where the bail is caught (`take_bail_cpu`).
     pub bail_cpu: Option<Cpu>,
+    /// `REC_PORTCOV`: the instructions of seg000 the hand ports account
+    /// for (one byte an offset), and how often each stretch (offset,
+    /// length) was stepped to find them ([`Machine::note_ported`]).
+    pub portcov: Option<Box<(Vec<u8>, std::collections::HashMap<(u16, u32), u8>)>>,
     /// `REC_INPLACE_MAX`: no more interrupts in place after this many (to
     /// find the first one that makes a run differ).
     pub inplace_max: u64,
@@ -310,6 +325,17 @@ struct Driver {
 
 /// A stretch stepped on a scratch CPU: the CPU, and what it wrote.
 type Scratch = (Cpu, std::collections::HashMap<u32, u8>);
+
+/// `REC_LIVE`: a stretch a port runs while it plays the game (`--rec on`),
+/// and where the original gets over it: the CPU there and what it writes.
+struct Live {
+    at: u16,
+    len: u32,
+    /// The interrupts taken in place before it: one inside it ends the check.
+    irqs: u64,
+    cpu: Cpu,
+    writes: std::collections::HashMap<u32, u8>,
+}
 
 /// A stretch started at `cpu` (its first instruction) with a recorded
 /// interrupt due inside it, run by Rust without it.
@@ -448,6 +474,10 @@ impl Rec {
             stretch_runs: Default::default(),
             stretch_bad: Default::default(),
             stretches_checked: 0,
+            live_max: std::env::var("REC_LIVE").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            live: None,
+            live_runs: Default::default(),
+            live_bad: Default::default(),
             busy: false,
             skip: None,
             last_bail: None,
@@ -458,6 +488,7 @@ impl Rec {
             inplace_late: 0,
             inplace_generated: 0,
             bail_cpu: None,
+            portcov: std::env::var_os("REC_PORTCOV").map(|_| Box::new((vec![0; 0x1_0000], Default::default()))),
             inplace_max: std::env::var("REC_INPLACE_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(u64::MAX),
             inplace_diag: std::env::var_os("REC_INPLACE_DIAG").is_some(),
             handler_wrote: Vec::new(),
@@ -1767,6 +1798,9 @@ impl Machine {
     }
 
     pub fn rec_run(&mut self, len: u32, in_place: bool) -> Result<bool, Bail> {
+        self.live_check();
+        self.note_ported(len);
+        self.live_start(len);
         let start = self.cpu.instructions;
         if !(self.in_place_ok(in_place) && len > 0 && self.now_at(start + len as u64 - 1) < self.run_deadline) {
             if self.rec_stretch(len, true)? {
@@ -1823,6 +1857,8 @@ impl Machine {
     /// taken in place as by [`Machine::rec_run`]. True: it bails there
     /// instead (as [`Machine::rec_stretch`] for one instruction).
     pub fn rec_at(&mut self, in_place: bool) -> Result<bool, Bail> {
+        self.live_check();
+        self.note_ported(1);
         let now = self.cpu.instructions;
         if !(self.in_place_ok(in_place) && self.now_at(now) < self.run_deadline) {
             return self.rec_stretch(1, false);
@@ -2001,7 +2037,48 @@ impl Machine {
         }
     }
 
+    /// `REC_PORTCOV`: the `len` instructions from CS:IP are a port's: which
+    /// ones, by stepping a scratch CPU over them (the first times only: a
+    /// stretch of the same start and length mostly takes the same way).
+    #[inline]
+    fn note_ported(&mut self, len: u32) {
+        if self.rec.as_ref().is_some_and(|r| r.portcov.is_some()) {
+            self.step_ported(len);
+        }
+    }
+
+    #[cold]
+    fn step_ported(&mut self, len: u32) {
+        let (cs, ip) = (self.cpu.sregs[CS], self.cpu.ip);
+        if cs != crate::LOAD_SEG {
+            return;
+        }
+        let Some(cov) = self.rec.as_mut().unwrap().portcov.as_mut() else { return };
+        let runs = cov.1.entry((ip, len)).or_default();
+        if *runs >= 32 {
+            return;
+        }
+        *runs += 1;
+        let mut at = vec![ip];
+        #[cfg(feature = "interp")]
+        {
+            let mut c = self.cpu.clone();
+            let mut bus = Overlay { hw: &self.hw, writes: std::collections::HashMap::new(), io: false };
+            let end = c.instructions + len as u64;
+            while matches!(c.step(&mut bus), Step::Ok) && c.instructions < end && c.sregs[CS] == cs {
+                at.push(c.ip);
+            }
+        }
+        let cov = self.rec.as_mut().unwrap().portcov.as_mut().unwrap();
+        for ip in at {
+            cov.0[ip as usize] = 1;
+        }
+    }
+
     pub fn rec_stretch(&mut self, len: u32, through: bool) -> Result<bool, Bail> {
+        if !through {
+            self.note_ported(len);
+        }
         self.rec_settle()?;
         if self.hw.io_log.replay.is_none() || !through || self.rec.as_ref().is_some_and(|r| r.no_through) {
             let due = self.tick_due(len);
@@ -2025,6 +2102,73 @@ impl Machine {
             self.defer_check();
         }
         Ok(false)
+    }
+
+    /// `REC_LIVE`: the original stepped over the stretch a port starts here.
+    #[inline]
+    fn live_start(&mut self, len: u32) {
+        if self.rec.as_ref().is_some_and(|r| r.live_max > 0) {
+            self.live_start_checked(len);
+        }
+    }
+
+    #[cold]
+    fn live_start_checked(&mut self, len: u32) {
+        let at = self.cpu.ip;
+        if self.cpu.sregs[CS] != crate::LOAD_SEG || len == 0 {
+            return;
+        }
+        let rec = self.rec.as_mut().unwrap();
+        let runs = rec.live_runs.entry((at, len)).or_default();
+        // (Not for ever for one that never ends without an interrupt.)
+        if rec.mode != RecMode::On || runs.1 >= rec.live_max || runs.0 >= 64 * rec.live_max {
+            return;
+        }
+        runs.0 += 1;
+        let irqs = rec.inplace_irqs;
+        if let Some((cpu, writes)) = self.state_at(&self.cpu, len as u64) {
+            self.rec.as_mut().unwrap().live = Some(Box::new(Live { at, len, irqs, cpu, writes }));
+        }
+    }
+
+    /// `REC_LIVE`, at a port's boundary (CS:IP where the original is then):
+    /// the state the stretch before it left against the original's. A
+    /// register or a flag that differs counts when what follows reads it
+    /// ([`Self::parts_from`]). Reported once per stretch and end.
+    #[inline]
+    pub fn live_check(&mut self) {
+        if self.rec.as_ref().is_some_and(|r| r.live.is_some()) {
+            self.live_compare();
+        }
+    }
+
+    #[cold]
+    fn live_compare(&mut self) {
+        let rec = self.rec.as_mut().unwrap();
+        let d = rec.live.take().unwrap();
+        // The port gave up at its start, or an interrupt came inside it.
+        if rec.inplace_irqs != d.irqs || self.cpu.instructions != d.cpu.instructions {
+            return;
+        }
+        rec.live_runs.entry((d.at, d.len)).or_default().1 += 1;
+        let ip = self.cpu.ip;
+        let dead = dead_stack(&d.cpu);
+        let mut other: Vec<_> = d.writes.iter().map(|(&k, &v)| (k & 0xf_ffff, v)).filter(|&(k, v)| !dead.contains(&(k as usize)) && self.hw.peek(k) != v).collect();
+        other.sort_unstable();
+        let diff = if (self.cpu.sregs[CS], ip) != (d.cpu.sregs[CS], d.cpu.ip) {
+            Some(format!("the original is at {:04x}:{:04x}", d.cpu.sregs[CS], d.cpu.ip))
+        } else if let Some(&(k, v)) = other.first() {
+            Some(format!("{} bytes written, first {k:05x}: {v:02x} vs {:02x}", other.len(), self.hw.peek(k)))
+        } else {
+            let names = ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di"];
+            let regs: Vec<_> = (0..8).filter(|&r| self.cpu.regs[r] != d.cpu.regs[r]).map(|r| format!("{} {:04x} vs {:04x}", names[r], d.cpu.regs[r], self.cpu.regs[r])).collect();
+            self.parts_from(&d.cpu).map(|why| format!("{} flags {:04x} vs {:04x}, {why}", regs.join(" "), d.cpu.flags(), self.cpu.flags()))
+        };
+        if let Some(why) = diff
+            && self.rec.as_mut().unwrap().live_bad.insert((d.at, ip))
+        {
+            eprintln!("rec live: {:04x} + {} to {ip:04x} differs: {why}", d.at, d.len);
+        }
     }
 
     /// `REC_STRETCHES`: the stretch starting here to be checked at its end.
@@ -2138,6 +2282,7 @@ impl Machine {
     /// locals may hold what the rest of it computed), the port bails there
     /// instead (the call counts as bailed).
     pub fn rec_settle(&mut self) -> Result<(), Bail> {
+        self.live_check();
         let Some(rec) = self.rec.as_mut() else { return Ok(()) };
         let Some(d) = rec.defer.take() else { return Ok(()) };
         if !d.due {

@@ -144,13 +144,14 @@ pub(super) fn video_done(c: &mut Ctx, ret: u16) -> Result<bool, Bail> {
 pub fn hnm_advance_read_ptr(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0xcdf7)?;
     let mut c = Ctx::new(m);
-    c.run(start, 4)?;
+    c.run(start, 2)?; // the second word is the timer's handler's too
     let ax = c.reg(AX);
     for p in [g::HNM_READ_PTR, g::HNM_READ_PTR_2] {
         let v = c.word(p);
         let v = c.add(W, v, ax);
         c.set_word(p, v);
     }
+    c.run(0xcdff, 2)?;
     c.set_flag(CF, false);
     c.ret()
 }
@@ -169,8 +170,10 @@ pub fn hnm_reset_frame_counter(m: &mut Machine, start: u16) -> Result<(), Bail> 
 pub fn hnm_reset_counters(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0xce07)?;
     let mut c = Ctx::new(m);
-    c.run(start, 4)?;
-    c.update_video_state(|t| (t.fetched, t.last_frame, t.stop_frame) = (0, 0xffff, 0xffff));
+    c.run(start, 2)?; // the last frame is the timer's handler's too
+    c.update_video_state(|t| (t.fetched, t.last_frame) = (0, 0xffff));
+    c.run(0xce13, 2)?;
+    c.update_video_state(|t| t.stop_frame = 0xffff);
     c.ret()
 }
 

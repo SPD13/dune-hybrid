@@ -700,3 +700,141 @@ pub fn play_intro2(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_reg(BX, 0x180);
     c.jump(entry::SET_CURRENT_PLACE)
 }
+
+/// `loc_00a44`: the Emperor's ship among the stars (resource 2Ch) at step
+/// CX of its flight: the three parts of the sky, half the step's square to
+/// the left, then the ship and its two lights ahead of it.
+pub fn draw_ship_among_stars(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x0a44)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 2)?;
+    resources::open_resource(&mut c, 0x2c, 0x0a4a)?;
+    c.run(0x0a4a, 1)?;
+    c.call(entry::COPY_GAME_AREA_RECT_TO_CLIP_RECT, 0x0a4d)?;
+    c.run(0x0a4d, 1)?;
+    c.call(entry::SET_FB1_AS_ACTIVE_FRAMEBUFFER, 0x0a50)?;
+    let step = c.reg(CX);
+    c.run(0x0a50, 2)?;
+    c.push(step);
+    c.call(entry::CLEAR_GAME_AREA, 0x0a54)?;
+
+    // The sky, 130h wide a part.
+    let gone = (step as u8 as u16 * step as u8 as u16) >> 1;
+    let x = gone.wrapping_neg();
+    c.run(0x0a54, 10)?;
+    c.push(x);
+    gfx::draw_sprite_clipped_at(&mut c, 0, x, 0, 0x0a66)?;
+    c.run(0x0a66, 3)?;
+    gfx::draw_sprite_clipped_at(&mut c, 1, x.wrapping_add(0x130), 0, 0x0a70)?;
+    c.run(0x0a70, 3)?;
+    c.set_reg(AX, 2);
+    c.set_reg(DX, x.wrapping_add(0x260));
+    c.call(entry::DRAW_SPRITE_CLIPPED_CLOBBERING, 0x0a7a)?;
+
+    // Sprites 24h, 25h.. (by the step) and 3..: each at its own speed.
+    c.run(0x0a7a, 9)?;
+    let x2 = x.wrapping_mul(2);
+    c.push(x2);
+    draw_centred(&mut c, 0x24, x2.wrapping_mul(2).wrapping_add(0x45), 0x4e, 0x0a8d)?;
+    let near = step <= 0x14;
+    c.run(0x0a8d, 8 + if near { 4 } else { 0 } + 5)?;
+    let x2 = c.pop();
+    let ahead = if near { step.wrapping_mul(4).wrapping_add(0xf2) } else { x2.wrapping_add(0x3e2) };
+    draw_centred(&mut c, (step >> 2).wrapping_add(0x25), ahead, 0x67, 0x0ab2)?;
+    c.run(0x0ab2, 11)?;
+    c.pop();
+    c.pop();
+    let third = step & 0xff00 | (step as u8).wrapping_add(3) as u16;
+    draw_centred(&mut c, third, (gone >> 4).wrapping_add(0x80), 0x4f, 0x0aca)?;
+    c.run(0x0aca, 1)?;
+    c.jump(entry::UPDATE_GAME_AREA_ON_SCREEN)
+}
+
+/// `loc_0c343` called: sprite AX with its middle at (DX, BX).
+fn draw_centred(c: &mut Ctx, sprite: u16, x: u16, y: u16, ret: u16) -> Result<(), Bail> {
+    c.set_reg(AX, sprite);
+    c.set_reg(DX, x);
+    c.set_reg(BX, y);
+    c.call(entry::DRAW_SPRITE_CENTRED, ret)
+}
+
+/// `play_CREDITS_HNM` (0309): unless skipped (ZF on entry), the opening
+/// credits' video to the worm-suit music, until its end or an input. ZF
+/// as it was then, the picture's offset cleared.
+pub fn play_credits_video(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x0309)?;
+    let mut c = Ctx::new(m);
+    if c.flag(ZF) {
+        c.run(start, 1)?;
+        return credits_video_over(&mut c);
+    }
+    c.run(start, 2)?;
+    c.call(entry::KB_CLEAR_SCANCODE, 0x030e)?;
+    c.run(0x030e, 1)?;
+    c.call(entry::SET_FB1_AS_ACTIVE_FRAMEBUFFER, 0x0311)?;
+    c.run(0x0311, 1)?;
+    c.call(entry::GFX_CLEAR_ACTIVE_FRAMEBUFFER, 0x0314)?;
+    c.run(0x0314, 1)?;
+    c.set_reg(AX, 0x18);
+    c.interp(0x0317, 0x031b)?;
+    c.run(0x031b, 2)?;
+    c.set_reg(BP, entry::PLAY_CREDITS_HNM);
+    c.call(entry::COPY_PAL_AND_TRANSITION, 0x0321)?;
+    c.run(0x0321, 1)?;
+    c.call(entry::PLAY_MUSIC_WORMSUIT, 0x0324)?;
+    loop {
+        c.run(0x0324, 1)?;
+        c.call(entry::VIDEO_STEP_KEEP_FRAMEBUFFER, 0x0327)?;
+        c.run(0x0327, 1)?;
+        let playing = c.call_zf(entry::CHECK_IF_HNM_COMPLETE, 0x032a)?;
+        c.run(0x032a, if playing { 2 } else { 1 })?;
+        if !playing {
+            break;
+        }
+        let input = c.call_cf(entry::STC_ON_USER_INPUT, 0x032f)?;
+        c.run(0x032f, 1)?;
+        if input {
+            break;
+        }
+    }
+    credits_video_over(&mut c)
+}
+
+/// 0331h: the picture's offset cleared, the flags kept.
+fn credits_video_over(c: &mut Ctx) -> Result<(), Bail> {
+    c.run(0x0331, 2)?;
+    let flags = c.m.cpu.flags();
+    c.push(flags);
+    c.call(entry::CLEAR_GLOBAL_Y_OFFSET, 0x0335)?;
+    c.run(0x0335, 2)?;
+    let flags = c.pop();
+    c.m.cpu.set_flags(flags);
+    c.ret()
+}
+
+/// `initialize_resources` (00B0): the drivers and files opened, the map
+/// built, no frame task, two phases of the story begun, and the three
+/// random generators started from the BIOS's clock (0:046Ch).
+pub fn start_game_data(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x00b0)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::INITIALIZE_RESOURCES, 0x00b3)?;
+    c.run(0x00b3, 1)?;
+    c.call(entry::MAP2_RESOURCE_FUNC, 0x00b6)?;
+    c.run(0x00b6, 1)?;
+    c.call(entry::CLEAR_FRAME_TASKS, 0x00b9)?;
+    for ret in [0x00bc, 0x00bf] {
+        c.run(ret - 3, 1)?;
+        c.call(entry::ON_PHASE_CHANGE, ret)?;
+    }
+    c.run(0x00bf, 3)?; // the timer's handler moves the BIOS's clock on
+    c.set_sreg(pc::cpu::ES, 0);
+    let clock = c.word_in(pc::cpu::ES, 0x046c);
+    c.set_reg(AX, clock);
+    c.run(0x00c7, 4)?;
+    c.set_word(g::RAND_MASKED_SEED, clock);
+    c.set_word(g::RAND_SEED, clock);
+    c.set_word(g::RAND_BELOW_SEED, clock);
+    c.ret()
+}

@@ -128,12 +128,14 @@ pub fn act(w: &mut World, a: &Action) -> Option<()> {
 /// at least 1); the rating 7 from C0h, 6 above 80h, 5 at 80h, else 4 (the
 /// ratio 0 then with flag 8); the flags (40h for 6 and up, 8 for 4; 80h);
 /// the demand's day on by the rating and a random 0..3 (by the demands'
-/// count), the days left, no call waiting ([1158h]). (Record 1008h's
-/// release when it holds bits 42h, and the scene: not modelled, display.)
+/// count), the days left, no call waiting ([1158h]). First Duncan (record
+/// 1008h), who takes it, leaves the party when he is in it (bits 42h,
+/// `loc_040e6`). (The scene: display.)
 pub fn ship(w: &mut World, amount: u16) -> Option<()> {
-    let f = w.byte(0x1008 + 0x0f);
+    let duncan = g::CHARACTERS + 0x10 * 3;
+    let f = w.byte(duncan + 0x0f);
     if f & 0x40 != 0 && f & 2 != 0 {
-        return nm("record 1008h released by a shipment");
+        leave_party(w, duncan);
     }
     w.update::<Economy>(|e| e.spice = e.spice.wrapping_sub(amount));
     w.set_word(g::SPICE_PAID, w.word(g::SPICE_PAID).wrapping_add(amount));
@@ -271,7 +273,7 @@ pub fn visit_someone(w: &mut World) -> Option<()> {
     }
     super::native_travel::travel(w, p)?;
     // Ended, or landed at a place found on the way: no more today.
-    if w.byte(g::COMM_CALLER) != 0 || w.word(g::PLACE) != p {
+    if w.byte(g::GAME_ENDING) != 0 || w.word(g::PLACE) != p {
         return Some(());
     }
     if room != 1 {
@@ -328,7 +330,7 @@ pub fn recruit_somewhere(w: &mut World) -> Option<()> {
     }
     super::native_travel::travel(w, p)?;
     // Ended, or landed at a place found on the way: no more today.
-    if w.byte(g::COMM_CALLER) != 0 || w.word(g::PLACE) != p {
+    if w.byte(g::GAME_ENDING) != 0 || w.word(g::PLACE) != p {
         return Some(());
     }
     if busy(w) {
@@ -427,6 +429,124 @@ pub fn buy_on_credit(w: &mut World) {
     w.set_byte(s, w.byte(s).wrapping_sub(1));
     let at = i.wrapping_add(w.word(g::PLACE)).wrapping_add(0x14);
     w.set_byte(at, w.byte(at).wrapping_add(1));
+}
+
+/// `loc_02239`, Duncan asked how the spice stands: what may be sent
+/// ([`offers`]), no answer yet (3 with spice in store), and the smuggler
+/// owed for the longest time, else the next one owed anything after the
+/// one told last ([113Fh]), made current ([`meet_smuggler`]; its place in
+/// the phrase's words). Without any debt nobody is.
+pub fn duncan_accounts(w: &mut World) {
+    use super::{phrase_args::PhraseArgs, progress::Progress, smugglers};
+    const LAST_TOLD: u16 = 0x113f;
+    let spice = w.get::<Economy>().spice;
+    w.update::<Economy>(|e| e.answer = if spice != 0 { 3 } else { 0 });
+    w.update::<Progress>(|t| (t.smuggler_debt, t.answer_count) = (0, 0));
+    offers(w, spice);
+
+    let today = (w.time() >> 4) as u8;
+    let (mut longest, mut owed) = (0, 0);
+    let mut si = g::SMUGGLERS;
+    loop {
+        if w.word(si + 0x0e) != 0 && w.byte(si + 2) & 0x60 == 0 {
+            let days = today.wrapping_sub(w.byte(si + 0x10));
+            if days > longest {
+                (longest, owed) = (days, si);
+            }
+        }
+        si += smugglers::SIZE;
+        if w.byte(si) == 0xff {
+            break;
+        }
+    }
+    if longest == 0 {
+        let last = w.word(LAST_TOLD);
+        owed = last;
+        loop {
+            owed += smugglers::SIZE;
+            if w.byte(owed) == 0xff {
+                owed = g::SMUGGLERS;
+            }
+            if w.word(owed + 0x0e) != 0 {
+                break;
+            }
+            if owed == last {
+                return;
+            }
+        }
+        w.set_word(LAST_TOLD, owed);
+    }
+    meet_smuggler(w, owed);
+    let place = w.byte(owed) as u16;
+    w.update::<PhraseArgs>(|t| t.slots[super::phrase_args::SKILLS] = place);
+}
+
+/// `loc_022b1`: the four amounts Duncan offers to send, by the spice in
+/// store against the demand: with less, all of it, 3/4, half and a
+/// quarter; else the demand and all, then by how far it goes past it
+/// (noted in bits 6 of the shipment's flags) 3/4 and half of it, 3/4 of
+/// it and 1 1/2 times the demand, or 1 1/2 and twice the demand.
+fn offers(w: &mut World, spice: u16) {
+    let demand = w.get::<Economy>().demanded;
+    let more = (demand >> 1).wrapping_add(demand);
+    let twice = demand.wrapping_add(demand);
+    let half = spice >> 1;
+    let most = (spice >> 2).wrapping_add(half);
+    let (offers, level) = if spice < demand {
+        ([spice, most, half, most.wrapping_sub(half)], 0)
+    } else if spice < more {
+        ([demand, spice, most, half], 2)
+    } else if spice < twice {
+        ([demand, spice, most, more], 4)
+    } else {
+        ([demand, spice, more, twice], 6)
+    };
+    w.update::<Economy>(|e| {
+        e.shipment_offers = offers;
+        e.shipment_flags = e.shipment_flags & 0xf9 | level;
+    });
+}
+
+/// `loc_0235f`: the smuggler `si` made current (character 0Dh's word
+/// 0Ch): its flags, patience, debt and the days of the debt.
+pub fn meet_smuggler(w: &mut World, si: u16) {
+    let debt = w.word(si + 0x0e);
+    let (flags, patience) = (w.byte(si + 2), w.byte(si + 1));
+    let days = super::smuggler_trade::debt_days((w.time() >> 4) as u8, w.byte(si + 0x10), debt);
+    w.set_word(g::CHARACTERS + 0xd0 + 0x0c, si);
+    w.update::<super::progress::Progress>(|t| {
+        t.smuggler_flags = flags;
+        t.smuggler_debt = debt;
+        t.debt_days = days;
+        t.smuggler_patience = patience;
+    });
+}
+
+/// `loc_024ee`, the end of Duncan's talk by the answer: taken (below 2),
+/// the amount chosen among his [`offers`], ready to be sent, or, asked
+/// about a debt ([`g::ANSWER_MODE`]), the debt paid; refused, the
+/// smuggler owed remembers it ([`super::smuggler_trade::talk_ended`]).
+pub fn duncan_answered(w: &mut World) {
+    use super::{progress::Progress, smuggler_trade as st};
+    let answer = w.get::<Economy>().answer;
+    let about_debt = w.byte(g::ANSWER_MODE) != 0;
+    if answer < st::answer::REFUSE {
+        if !about_debt {
+            let k = st::offer_taken(w.get::<Progress>().answer_count);
+            w.update::<Economy>(|e| e.shipment_chosen = e.shipment_offers[k as usize]);
+            w.set_word(g::SHIPMENT_READY, 0xffff);
+            return;
+        }
+        let si = current_smuggler(w);
+        let debt = w.word(si + 0x0e);
+        w.set_word(si + 0x0e, 0);
+        w.update::<Progress>(|t| t.debts = t.debts.wrapping_sub(1));
+        w.update::<Economy>(|e| e.spice = e.spice.wrapping_sub(debt));
+        w.set_word(g::SPICE_PAID, w.word(g::SPICE_PAID).wrapping_add(debt));
+    } else if about_debt {
+        let si = current_smuggler(w);
+        w.set_byte(si + 2, st::talk_ended(w.byte(si + 2), answer));
+    }
 }
 
 /// `loc_077d7`: the troop `t` takes equipment of kind `kind` at its place
@@ -557,6 +677,16 @@ fn drop_gauge(w: &mut World, n: u8) {
     }
 }
 
+/// `loc_09556`, `loc_09655`: the person of the record `si` out of the
+/// party: its flag, its time 2 stamped, its bit off, off its gauge.
+fn leave_party(w: &mut World, si: u16) {
+    w.set_byte(si + 0x0f, w.byte(si + 0x0f) & 0xbf);
+    stamp_record_time(w, si, 2);
+    let n = w.byte(si + 0x0e);
+    w.set_word(0x10, w.word(0x10) & 0xfffeu16.rotate_left((n & 0x0f) as u32));
+    drop_gauge(w, n);
+}
+
 /// `loc_0961b`: the troop told about ([4756h]) joins (`loc_066ce`); the
 /// place's people listed again (`loc_03093`; the action list,
 /// `loc_02efb`, is display); troop 8E0h's motivation and [36h] 18h up;
@@ -592,12 +722,7 @@ fn ask_to_leave(w: &mut World) -> Option<()> {
     if held_troop_with(w, si)? {
         w.set_byte(0xf9, w.byte(0xf9).wrapping_add(0x10));
     }
-    w.set_byte(si + 0x0f, w.byte(si + 0x0f) & 0xbf);
-    stamp_record_time(w, si, 2);
-    let cl = (w.byte(si + 0x0e) & 0x0f) as u32;
-    w.set_word(0x10, w.word(0x10) & 0xfffeu16.rotate_left(cl));
-    // Off its gauge too, as `loc_040e6` does for one leaving.
-    drop_gauge(w, w.byte(si + 0x0e));
+    leave_party(w, si);
     Some(())
 }
 
@@ -687,7 +812,7 @@ pub fn talk_to_all(w: &mut World) -> Option<()> {
             break;
         }
         super::native_travel::move_room(w, r)?;
-        if w.get::<PlayerAt>().x & 0xff != r as u16 || w.byte(g::COMM_CALLER) != 0 {
+        if w.get::<PlayerAt>().x & 0xff != r as u16 || w.byte(g::GAME_ENDING) != 0 {
             break;
         }
         talk_here(w)?;
@@ -809,5 +934,5 @@ pub fn unlock_phase(w: &mut World, target: u8) -> Option<()> {
 /// The player's hand taken: a sequence playing ([4774h]) or the game's
 /// end due ([46D9h]).
 fn busy(w: &World) -> bool {
-    w.byte(0x4774) != 0 || w.byte(g::COMM_CALLER) != 0
+    w.byte(0x4774) != 0 || w.byte(g::GAME_ENDING) != 0
 }

@@ -855,3 +855,25 @@ pub fn redraw_panel_box(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_reg(SI, s);
     fill_and_outline(c.m, 0x7b1b)
 }
+
+/// `loc_04afd`: a frame of the flight's video, full of the view: put on
+/// the screen by driver function 18 under the panel's cursor, which is
+/// drawn again if it was in the view; while a scene plays full screen
+/// ([`g::CINEMATIC`]) as [`gfx_call_18`] does.
+pub fn show_flight_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x4afd)?;
+    let mut c = Ctx::new(m);
+    let cinematic = c.byte(g::CINEMATIC) != 0;
+    c.run(start, if cinematic { 2 } else { 3 })?;
+    if cinematic {
+        return gfx_call_18(c.m, 0x4b16);
+    }
+    c.call(entry::CURSOR_OVER_PANEL, 0x4b07)?;
+    c.run(0x4b07, 2)?;
+    let (screen, front) = (c.screen_buffers().screen, c.screen_buffers().front);
+    c.set_sreg(ES, screen);
+    c.set_reg(SI, front);
+    c.interp(0x4b0f, 0x4b13)?;
+    c.run(0x4b13, 1)?;
+    super::mouse::draw_mouse_in_view(c.m, 0xdbe3)
+}

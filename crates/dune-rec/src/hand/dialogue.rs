@@ -1711,8 +1711,10 @@ pub(super) fn open_head_resource(c: &mut Ctx, head: u16, ret: u16) -> Result<(),
 pub fn close_dialogue_text(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x98b2)?;
     let mut c = Ctx::new(m);
-    if c.conversation().two_heads != 0 {
+    let two = c.conversation().two_heads;
+    if two != 0 {
         c.run(start, 3)?;
+        c.cmp(B, two as u16, 0);
         return c.ret();
     }
     let text = c.dialogue_text().shown;
@@ -1722,6 +1724,7 @@ pub fn close_dialogue_text(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.update_dialogue_text(|t| t.flags = b & 0x3f);
     c.update_dialogue_text(|t| t.shown = 0);
     c.set_reg(AX, text);
+    c.or(W, text, text);
     if text == 0 {
         return c.ret();
     }
@@ -2038,9 +2041,10 @@ pub fn start_text_voice(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_byte(g::VOC_PCM_PLAYING, 1);
     c.set_reg(SI, 0x3811);
     c.interp(0xa770, 0xa774)?;
-    c.run(0xa774, 4)?;
+    c.run(0xa774, 1)?;
     let time = c.timer();
     c.set_reg(AX, time);
+    c.run(0xa777, 3)?;
     c.set_word(g::LIPSYNC_TIME, time);
     c.set_word(g::LIPSYNC_TIME_LOW, 0x8000);
     let again = sound::next_lipsync(&mut c, 0xa783)?;
@@ -2792,15 +2796,15 @@ pub fn next_dialogue_line(m: &mut Machine, start: u16) -> Result<(), Bail> {
 /// speaker's number told first), the list kept in `pending` and the
 /// panel faded; when a list runs out the next of its group of 4
 /// ((the group) up); with none left the screen left (speaker 0Dh: from the
-/// group of 8 again, mask 20h). Bails while a phrase runs
-/// (`phrase_resume`).
+/// group of 8 again, mask 20h). A phrase cut short goes on instead
+/// ([`phrase_goes_on`]).
 pub(super) fn next_line_from_9472(c: &mut Ctx) -> Result<(), Bail> {
     
     c.run(0x9472, 1)?;
     c.call(entry::SPEAKER_TEXT_SETUP, 0x9475)?;
-    if c.conversation().phrase_resume[0] != 0 {
-        c.m.cpu.ip = 0x9475;
-        return Err(Bail);
+    let [resume, segment] = c.conversation().phrase_resume;
+    if resume != 0 {
+        return phrase_goes_on(c, resume, segment);
     }
     let pending = c.conversation().pending;
     c.run(0x9475, if pending == 0 { 8 } else { 7 })?;
@@ -2861,6 +2865,33 @@ pub(super) fn next_line_from_9472(c: &mut Ctx) -> Result<(), Bail> {
     Err(Bail)
 }
 
+
+/// 94DDh: the phrase cut short, at `segment`:`resume`, shown on from there
+/// ([`format_and_show`]) with the next part of its voice, the entry's
+/// effects ([`super::tails::apply_dialogue_line`]), then as any entry said.
+fn phrase_goes_on(c: &mut Ctx, resume: u16, segment: u16) -> Result<(), Bail> {
+    c.run(0x9475, 4 + 2)?;
+    c.set_byte(g::BOOK_BOX_WORD_8, 0x0a);
+    c.update_progress(|t| t.requests = 0);
+    c.set_reg(SI, resume);
+    c.set_sreg(DS, segment);
+    c.call(entry::FORMAT_AND_SHOW, 0x94e4)?;
+    c.run(0x94e4, 3)?;
+    let pending = c.conversation().pending;
+    c.set_reg(SI, pending);
+    let voice = c.word(g::VOICE_PHRASE);
+    c.set_word(g::VOICE_PHRASE, voice.wrapping_add(0x1000));
+    let over = c.call_cf(0xa03f, 0x94f1)?;
+    if over {
+        // Not met: it leaves CF clear.
+        c.m.cpu.ip = 0x94f1;
+        return Err(Bail);
+    }
+    c.run(0x94f1, 1 + 3)?;
+    let next = c.reg(SI);
+    c.update_conversation(|t| t.pending = next);
+    fade_panel_tail(c.m)
+}
 
 /// `jmp loc_0d280` from 94DAh.
 fn fade_panel_tail(m: &mut Machine) -> Result<(), Bail> {
@@ -4039,7 +4070,7 @@ fn show_text_88d2(c: &mut Ctx) -> Result<(), Bail> {
     c.push(TEXT_BUFFER);
     c.call(entry::FORMAT_INTERPOLATED_STRING, 0x88d9)?;
     let screen = c.byte(g::TALK_MODE);
-    let caller = c.byte(g::COMM_CALLER) != 0;
+    let caller = c.byte(g::GAME_ENDING) != 0;
     if screen >= 2 && !caller {
         if c.flag(pc::cpu::DF) {
             c.m.cpu.ip = 0x88d9;
@@ -4281,7 +4312,7 @@ pub fn draw_speech_bubble(m: &mut Machine, start: u16) -> Result<(), Bail> {
     }
     c.set_reg(DX, right);
     c.set_reg(BX, bottom);
-    let [head, book, intro, caller, map_screen] = [g::MAP_MODE, g::BOOK, g::CINEMATIC, g::COMM_CALLER, g::TALK_MODE].map(|a| c.byte(a));
+    let [head, book, intro, caller, map_screen] = [g::MAP_MODE, g::BOOK, g::CINEMATIC, g::GAME_ENDING, g::TALK_MODE].map(|a| c.byte(a));
     if head != 0 {
         c.run(0x8f7f, 2)?;
         return frame_8fd1(&mut c);
@@ -4416,7 +4447,7 @@ pub fn note_remark_by_talker(m: &mut Machine, start: u16) -> Result<(), Bail> {
         c.update_situation(|t| t.desert_remarks = n);
     }
     if talker == who::DUNCAN_IDAHO {
-        return c.jump(0x24a3);
+        return c.jump(entry::DUNCAN_TOLD);
     }
     c.ret()
 }
@@ -4534,7 +4565,7 @@ pub fn reward_talk_by_talker(m: &mut Machine, start: u16) -> Result<(), Bail> {
         who::DUNCAN_IDAHO => {
             c.run(start, 6)?;
             c.set_reg(AX, talker);
-            c.jump(0x2239)
+            c.jump(entry::PICK_CREDITOR)
         }
         who::STILGAR => {
             c.run(start, 9)?;
@@ -4553,7 +4584,7 @@ pub fn reward_talk_by_talker(m: &mut Machine, start: u16) -> Result<(), Bail> {
                 place.set_flags(&mut c, b & !location_flag::UNDISCOVERED);
             }
             if talker == who::SMUGGLER {
-                return c.jump(0x2388);
+                return c.jump(entry::OPEN_DEAL);
             }
             c.ret()
         }
@@ -4678,4 +4709,372 @@ fn scene_at_a25b(c: &mut Ctx) -> Result<(), Bail> {
     let si = c.pop();
     c.set_reg(SI, si);
     c.ret()
+}
+
+/// `loc_09306` (Gurney, 4), `loc_09310` (Liet Kynes, 6) and `loc_0936f`
+/// (the smuggler, 0Dh): that character talked to ([`phrase_93aa`]).
+pub fn talk_to_one(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    let talker = match start {
+        0x92f2 => who::DUKE_LETO,
+        0x92f7 => who::JESSICA,
+        0x92fc => who::THUFIR_HAWAT,
+        0x9301 => who::DUNCAN_IDAHO,
+        0x930b => who::STILGAR,
+        0x9315 => who::CHANI,
+        0x931a => who::HARAH,
+        0x931f => 9,
+        0x9306 => who::GURNEY_HALLECK,
+        0x9310 => who::LIET_KYNES,
+        0x936f => who::SMUGGLER,
+        _ => return Err(Bail),
+    };
+    let mut c = Ctx::new(m);
+    c.run(start, 2)?;
+    c.set_reg8(r8::AL, talker as u8);
+    phrase_93aa(&mut c)
+}
+
+/// The troops at the slots of [`g::CHARACTER_15_TROOPS`]: the ninth is the
+/// one that speaks for the Harkonnens.
+const HARKONNEN_TROOP: u16 = 0x4768;
+
+/// `loc_0932e`: the Harkonnen captain talked to: his troop described, and
+/// the place he may tell of: the one his word 0Ch names, or, when it names
+/// none and a fort is less than 1Eh away, that fort (his from then on);
+/// its direction (DAh on) in [`g::PHRASE_ARG_DIRECTION`].
+pub fn talk_to_harkonnen_captain(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x932e)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 2)?;
+    let troop = game::Troop(c.word(HARKONNEN_TROOP));
+    c.set_reg(SI, troop.offset());
+    c.call(entry::DESCRIBE_TROOP, 0x9335)?;
+    c.run(0x9335, 1)?;
+    c.call(entry::GET_MAP_POSITION, 0x9338)?;
+    let named = c.word(g::TOPIC_TROOP_WORD_0C) != 0;
+    let mut told = g::TOPIC_TROOP_WORD_0C;
+    if !named {
+        let distance = c.word(g::NEAREST_HIGH_UNMAPPED);
+        if distance >= 0x1e {
+            c.run(0x9338, 3 + 3 + 2)?;
+            c.set_reg(BP, told);
+            c.set_reg(AX, distance);
+            c.set_reg8(r8::AL, who::HARKONNEN as u8);
+            return phrase_93aa(&mut c);
+        }
+        told = g::NEAREST_HIGH_UNMAPPED + 2;
+    }
+    let place = c.word(told);
+    c.run(0x9338, 3 + if named { 0 } else { 3 + 4 } + 2)?;
+    c.set_reg(BP, told);
+    if !named {
+        let troop = game::Troop(c.word(HARKONNEN_TROOP));
+        c.set_reg(SI, troop.offset());
+        c.set_reg(AX, place);
+        troop.set_rate(&mut c, place);
+    }
+    c.push(place);
+    c.call(entry::PLACE_OCTANT, 0x935c)?;
+    c.run(0x935c, 4)?;
+    c.restore(&[DI]);
+    let direction = c.reg(AX).wrapping_add(0xda);
+    c.set_reg(AX, direction);
+    c.push(direction);
+    c.call(entry::DESCRIBE_PLACE, 0x9364)?;
+    c.run(0x9364, 1)?;
+    c.call(entry::NOTE_POINT, 0x9367)?;
+    c.run(0x9367, 3)?;
+    let direction = c.pop();
+    c.set_word(g::PHRASE_ARG_DIRECTION, direction);
+    c.set_reg8(r8::AL, who::HARKONNEN as u8);
+    phrase_93aa(&mut c)
+}
+
+/// `loc_09373`: the Fremen chief of [`g::CHARACTER_14_TROOP`] talked to
+/// (0Eh), his troop described.
+pub fn talk_to_new_chief(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x9373)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 2)?;
+    let troop = c.word(g::CHARACTER_14_TROOP);
+    c.set_reg(SI, troop);
+    c.call(entry::DESCRIBE_TROOP, 0x937a)?;
+    c.run(0x937a, 2)?;
+    c.set_reg8(r8::AL, 0x0e);
+    phrase_93aa(&mut c)
+}
+
+/// `loc_09584`, "threaten" to the Harkonnen captain: once for each of
+/// the party ([`g::LEADER_ASKED`]), his motivation down 29h; below 0 he
+/// gives in (bit 10h of his troop's state and of his own flags). Phrase
+/// 85h says it.
+pub fn threaten_captain(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x9584)?;
+    let mut c = Ctx::new(m);
+    let speaker = CharacterAt(c.conversation().speaker).number(&mut c);
+    let bit = if speaker & 0x1f < 16 { 1u16 << (speaker & 0x1f) } else { 0 };
+    let asked = c.situation().leader_asked;
+    let first = asked & bit == 0;
+    let motivation = c.situation().leader_motivation.wrapping_sub(0x29);
+    let gives_in = motivation & 0x80 != 0;
+    c.run(start, 6 + if first { 6 + if gives_in { 2 } else { 0 } } else { 0 } + 3)?;
+    c.set_reg8(r8::CL, speaker);
+    c.set_reg(SI, 0);
+    let at = c.conversation().speaker;
+    c.set_reg(SI, at);
+    if first {
+        let troop = game::Troop(c.word(HARKONNEN_TROOP));
+        c.set_reg(SI, troop.offset());
+        c.update_situation(|t| (t.leader_asked, t.leader_motivation) = (asked | bit, motivation));
+        let his = troop.motivation(&mut c).wrapping_sub(0x29);
+        troop.set_motivation(&mut c, his);
+        if gives_in {
+            let state = troop.state(&mut c);
+            troop.set_state(&mut c, state | 0x10);
+            let captain = CharacterAt(g::CHARACTERS + 0x10 * who::HARKONNEN);
+            let flags = captain.flags(&mut c);
+            captain.set_flags(&mut c, flags | 0x10);
+        }
+    }
+    let talking = pure::inc(B, c.sentence().talking as u16) as u8;
+    c.update_sentence(|t| t.talking = talking);
+    c.set_reg(AX, 0x85);
+    c.call(entry::SAY_PHRASE, 0x95be)?;
+    c.run(0x95be, 3)?;
+    c.update_sentence(|t| t.talking = 0);
+    c.ret()
+}
+
+/// `loc_095c1`, "come with me": the speaker asked to join (sentence 5,
+/// talk reason 2 meanwhile when the Harkonnens' army is 3E8h or more and a
+/// quarter of what the charisma lacks to 64h is above the troop's
+/// motivation). Unless the script refuses, the character is in the party
+/// (bit 40h of the flags, the party's bit); the new chief (0Eh) instead
+/// joins with his troop, a little keener if it is the player's own, and
+/// takes a slot of the chiefs' list.
+pub fn ask_to_join(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x95c1)?;
+    let mut c = Ctx::new(m);
+    let threatened = c.word(g::HARKONNEN_ARMY_SIZE) >= 0x3e8;
+    let charisma = c.progress().charisma;
+    let (mut al, mut ah, mut cost) = (0x64u8, 0u8, 3);
+    if threatened {
+        cost += 2;
+        al = 0x64u8.wrapping_sub(charisma);
+        if charisma <= 0x64 {
+            cost += 4;
+            al >>= 2;
+            if al > c.byte(g::TOPIC_TROOP_MOTIVATION) {
+                cost += 1;
+                ah = 2;
+            }
+        }
+    }
+    c.run(start, cost + 2)?;
+    c.set_reg(AX, (ah as u16) << 8 | al as u16);
+    c.update_progress(|t| t.talk_reason = ah);
+    ask_to_come(&mut c)
+}
+
+/// `loc_095e2`, "come with me", said to anybody else ([`ask_to_join`]).
+pub fn ask_character_to_join(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x95e2)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    ask_to_come(&mut c)
+}
+
+/// 95E2h, its `call` counted by the caller: [`ask_to_join`]'s sentence and
+/// what comes of it.
+fn ask_to_come(c: &mut Ctx) -> Result<(), Bail> {
+    c.call(entry::ALLOW_SCRIPTED_ACTION, 0x95e5)?;
+    c.run(0x95e5, 2)?;
+    c.set_reg(AX, 5);
+    c.call(entry::SPEAKER_SENTENCE, 0x95eb)?;
+    c.run(0x95eb, 1)?;
+    c.call(entry::SAY_ENTRY_MASK_20, 0x95ee)?;
+    c.run(0x95ee, 3)?;
+    let requests = pure::inc(B, c.progress().requests as u16) as u8;
+    c.update_progress(|t| (t.requests, t.talk_reason) = (requests, 0));
+    let allowed = c.call_zf(0xa1e2, 0x95fa)?;
+    if !allowed {
+        c.run(0x95fa, 2)?;
+        return c.ret();
+    }
+    let speaker = CharacterAt(c.conversation().speaker);
+    let number = speaker.number(c);
+    let chief = number == 0x0e;
+    c.run(0x95fa, 5 + 3)?;
+    c.set_reg8(r8::CL, number);
+    if !chief {
+        c.set_reg(SI, speaker.0);
+        let flags = speaker.flags(c);
+        speaker.set_flags(c, flags | 0x40);
+        c.set_reg(BX, 0);
+        c.call(entry::STAMP_RECORD_TIME, 0x9611)?;
+        c.run(0x9611, 4)?;
+        let cl = c.reg8(r8::CL) & 0x1f;
+        let bit = if cl < 16 { 1u16 << cl } else { 0 };
+        c.set_reg(AX, bit);
+        let party = c.progress().party;
+        let party = c.or(W, party, bit);
+        c.update_progress(|t| t.party = party);
+        return c.ret();
+    }
+    let troop = c.word(g::CHARACTER_14_TROOP);
+    c.set_reg(SI, troop);
+    c.save(&[SI]);
+    c.call(entry::TROOP_JOINS, 0x9623)?;
+    c.run(0x9623, 1)?;
+    c.call(entry::BUILD_ACTION_LIST, 0x9626)?;
+    c.run(0x9626, 1)?;
+    c.call(entry::SETUP_3093_ENTRY, 0x9629)?;
+    let troop = game::Troop(c.pushed(0));
+    let own = troop.offset() == 0x8e0;
+    let found = (0..8u16).find(|k| c.word(g::CHARACTER_15_TROOPS + 2 * k) == troop.offset());
+    let slot = found.unwrap_or(7);
+    // (`repne scasw` counts an instruction for each slot it looks at.)
+    c.run(0x9629, 3 + if own { 2 } else { 0 } + 11 + slot as u32 + 1)?;
+    c.restore(&[SI]);
+    if own {
+        let his = troop.motivation(c).wrapping_add(0x18);
+        troop.set_motivation(c, his);
+        let topic = c.byte(g::TOPIC_TROOP_MOTIVATION);
+        c.set_byte(g::TOPIC_TROOP_MOTIVATION, topic.wrapping_add(0x18));
+    }
+    let ds = c.sreg(DS);
+    c.push(ds);
+    c.pop();
+    c.set_sreg(ES, ds);
+    c.set_reg(AX, troop.offset() & 0xff00 | slot);
+    c.set_reg(CX, 7 - slot);
+    c.set_reg(DI, g::CHARACTER_15_TROOPS + 2 * (slot + 1));
+    c.set_byte(g::CHARACTER_15_SLOT, slot as u8);
+    c.set_reg(SI, 0x10c8);
+    c.call(entry::SPEAKER_LIST_ITEM, 0x9652)?;
+    c.run(0x9652, 1)?;
+    c.jump(entry::FADE_PANEL)
+}
+
+/// `loc_09ed5`: the scene's click while a character talks (below 10h):
+/// the two heads' text finished, an entry's number told (81h) marked so,
+/// then the text's voice from its start again.
+pub fn talk_again(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x9ed5)?;
+    let mut c = Ctx::new(m);
+    let character = c.conversation().talker < 0x10;
+    c.run(start, if character { 3 } else { 2 })?;
+    if character {
+        c.call(entry::FINISH_TWO_HEADS_TEXT, 0x9edf)?;
+        let told = c.sentence().number_part == 0x81;
+        c.run(0x9edf, 2 + told as u32)?;
+        if told {
+            c.update_sentence(|t| t.number_part = 1);
+        }
+    }
+    c.run(0x9eeb, 1)?;
+    c.call(entry::SCHEDULE_HEAD_ZOOM, 0x9eee)?;
+    c.run(0x9eee, 3)?;
+    let voice = c.sentence().voice_talking;
+    c.set_reg8(r8::AL, voice);
+    c.update_sentence(|t| t.talking = voice);
+    c.call(entry::START_TEXT_VOICE, 0x9ef7)?;
+    c.run(0x9ef7, 2)?;
+    c.update_sentence(|t| t.talking = 0);
+    c.ret()
+}
+
+/// `loc_09472`: the talk goes on, the text box clicked
+/// ([`next_line_from_9472`]).
+pub fn talk_goes_on(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x9472)?;
+    next_line_from_9472(&mut Ctx::new(m))
+}
+
+/// `loc_0937e`: the talk with a troop's chief at the place, by the phrase
+/// clicked (AX, 87h on; the ninth is the player's own troop's, at
+/// [`g::CHARACTER_15_SPECIAL_SLOT`]): his slot noted, his troop described.
+pub fn talk_to_troop(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x937e)?;
+    let mut c = Ctx::new(m);
+    let picked = c.reg(AX).wrapping_sub(0x87);
+    let (within, mut slot) = (picked as u8 <= 8, picked);
+    let mut cost = 3 + !within as u32 + 2;
+    if !within {
+        slot = 0;
+    }
+    if slot as u8 == 8 {
+        let own = c.byte(g::CHARACTER_15_SPECIAL_SLOT).wrapping_sub(1);
+        slot = slot & 0xff00 | own as u16;
+        cost += 3;
+        if own & 0x80 != 0 {
+            slot = 0;
+            cost += 1;
+        }
+    }
+    c.run(start, cost + 7)?;
+    c.set_byte(g::CHARACTER_15_SLOT, slot as u8);
+    let slot = slot & 0xff;
+    c.set_reg(AX, 2 * slot);
+    let troop = c.word(g::CHARACTER_15_TROOPS.wrapping_add(2 * slot));
+    c.set_reg(SI, troop);
+    c.call(entry::PHASE_64_FOR_RECORD, 0x93a5)?;
+    c.run(0x93a5, 1)?;
+    c.call(entry::DESCRIBE_TROOP, 0x93a8)?;
+    c.run(0x93a8, 1)?;
+    c.set_reg8(r8::AL, who::FREMEN_CHIEF as u8);
+    phrase_93aa(&mut c)
+}
+
+/// `loc_05a03`: from a chief's talk to the map with his troop shown there
+/// ([`super::orders::show_troop_on_map`]).
+pub fn see_troop_on_map(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x5a03)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::CLOSE_DIALOGUE_BOX, 0x5a06)?;
+    c.run(0x5a06, 2)?;
+    c.update_map_selection(|t| t.map_screen = t.map_screen.wrapping_add(1));
+    c.call(entry::SHOWN_TROOP, 0x5a0d)?;
+    c.run(0x5a0d, 3)?;
+    let number = c.reg8(r8::AL);
+    c.set_byte(g::SHOWN_TROOP, number);
+    c.update_situation(|t| t.map_interface = !t.map_interface);
+    c.call(entry::OPEN_MAP_SCREEN, 0x5a17)?;
+    c.run(0x5a17, 1)?;
+    super::orders::show_troop_on_map(c.m, 0x8685)
+}
+
+/// `loc_09533`, "stay here": the speaker asked to leave the party
+/// (sentence 6); unless the script refuses, he does
+/// ([`release_record`]). Where a troop waits for an attack in phase 5Dh
+/// the attack comes sooner.
+pub fn ask_to_leave(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x9533)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::ALLOW_SCRIPTED_ACTION, 0x9536)?;
+    c.run(0x9536, 2)?;
+    c.set_reg(AX, 6);
+    c.call(entry::SPEAKER_SENTENCE, 0x953c)?;
+    c.run(0x953c, 1)?;
+    c.call(entry::SAY_ENTRY_MASK_20, 0x953f)?;
+    c.run(0x953f, 2)?;
+    let requests = pure::inc(B, c.progress().requests as u16) as u8;
+    c.update_progress(|t| t.requests = requests);
+    let allowed = c.call_zf(entry::IS_SCRIPTED_ACTION_ALLOWED, 0x9546)?;
+    if !allowed {
+        c.run(0x9546, 2)?;
+        return c.ret();
+    }
+    c.run(0x9546, 3)?;
+    let speaker = c.conversation().speaker;
+    c.set_reg(SI, speaker);
+    let awaited = c.call_cf(0x1e01, 0x954f)?;
+    c.run(0x954f, 1 + awaited as u32)?;
+    if awaited {
+        let clock = c.situation().attack_clock;
+        c.update_situation(|t| t.attack_clock = clock.wrapping_add(0x10));
+    }
+    release_record(c.m, 0x9556)
 }

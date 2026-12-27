@@ -35,7 +35,8 @@ pub struct Conversation {
     /// [47A8h]: set when the entry said ends the list; the script loop
     /// looks at it and clears it.
     pub last_entry: u8,
-    /// [47A9h]: the device's caller (a call on the communicator).
+    /// [47A9h]: the caller whose message plays on the communicator, 0 for
+    /// none.
     pub caller: u8,
     /// [47AAh]: the first speaker record of the scene (`add_speaker`).
     pub first_speaker: u16,

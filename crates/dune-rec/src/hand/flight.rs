@@ -15,8 +15,8 @@ pub const AT: u16 = Which::Flight.base();
 /// The flight.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Flight {
-    /// [4727h]: FFh while flying (`loc_04ab8`), 0 when the communicator
-    /// calls.
+    /// [4727h]: FFh while flying (`loc_04ab8`), 0 when the game is
+    /// over.
     pub flying: u8,
     /// [4728h]: the marker on the map: 0 shown, 1 hidden for this step,
     /// bit 0 set by a picture screen, negative (80h) the map not drawn

@@ -18,9 +18,15 @@ MODE:
   inplace  the same with REC_INPLACE=1
   shadow   --rec shadow: every port's calls against the original
   native   --rec on, NATIVE_CHECK=1: the native rules at every call
+  ported   as inplace, the original stepped beside the ports' stretches
+           (REC_LIVE: the first 3 runs of each in each step), and noting
+           which instructions the hand ports account for; those the game
+           runs (cov's cov-walk.txt) that no port does are listed in
+           unported.txt, with the listing's text, and the stretches never
+           compared in unchecked.txt
   find     for one step (or a few) that differs with --rec on: the first
            moment the machine's state parts from plain emulation's (both
-           played side by side, the window narrowed twice), then the
+           played side by side, the window narrowed in rounds), then the
            shadow check of every call in that window
 
 Output in $LIFT_DATA/walk/MODE/ (game-derived, never in git): a log per
@@ -72,10 +78,12 @@ ARGS = {
     'inplace': ['--rec', 'on'],
     'shadow': ['--rec', 'shadow'],
     'native': ['--rec', 'on'],
+    'ported': ['--rec', 'on'],
 }
 ENV = {
     'inplace': {'REC_INPLACE': '1'},
     'native': {'NATIVE_CHECK': '1'},
+    'ported': {'REC_INPLACE': '1', 'REC_LIVE': '3'},
     # (12 calls of each routine in each step, none longer than 3 million
     # instructions: about ten minutes for the whole game.)
     'shadow': {'REC_STRETCHES': '4', 'REC_SAMPLES': '12', 'REC_BUDGET': '3000000'},
@@ -128,6 +136,8 @@ def play(mode, out, step, extra):
     if mode == 'shadow':
         cmd += ['--rec-report', str(out / f'{name}.tsv')]
     env = dict(ENV.get(mode, {}), **os.environ, NO_PNG='1')
+    if mode == 'ported':
+        env['REC_PORTCOV'] = str(out / f'ported-{name}.txt')
     w = time.time()
     with open(out / f'{name}.log', 'w', encoding='utf-8', errors='replace') as log:
         code = subprocess.run(cmd + extra, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=REPO, creationflags=IDLE).returncode
@@ -247,6 +257,40 @@ def merge_coverage(out, names):
     print(f'{out / "cov-walk.txt"}: {len(seen)} lines')
 
 
+def unported(out, names):
+    """The instructions the game runs and no port accounts for."""
+    def offsets(p):
+        return {int(x[2:6], 16) for x in p.read_text().splitlines() if x.startswith('i ')} if p.exists() else set()
+    run = offsets(LIFT / 'walk' / 'cov' / 'cov-walk.txt')
+    ported = set().union(*(offsets(out / f'ported-{n}.txt') for n in names))
+    listing = {}
+    for line in open(LIFT / 'DNCDPRG.lst', encoding='latin-1'):
+        m = re.match(r'seg000:([0-9a-f]{4}) {8,}(\S.*)', line, re.I)
+        if m and not re.match(r'[\w@?$]+:', m.group(2)):
+            listing.setdefault(int(m.group(1), 16), ' '.join(m.group(2).split(';')[0].split()))
+    rows, last, order = [], None, sorted(run)
+    for i, ip in enumerate(order):
+        if ip in ported:
+            continue
+        if last is not None and order[i - 1] != last:
+            rows.append('')
+        rows.append(f'{ip:04x} {listing.get(ip, "?")}')
+        last = ip
+    (out / 'unported.txt').write_text('\n'.join(rows) + '\n')
+    left = len(run - ported)
+    # The ports' stretches compared with the original as they played (REC_LIVE).
+    live = collections.Counter()
+    for n in names:
+        for x in (out / f'ported-{n}.txt').read_text().splitlines() if (out / f'ported-{n}.txt').exists() else []:
+            if x.startswith('s '):
+                _, at, size, _, checked = x.split()
+                live[at, int(size)] += int(checked)
+    never = sorted(k for k, v in live.items() if not v)
+    (out / 'unchecked.txt').write_text('\n'.join(f'{a} {n}' for a, n in never) + '\n')
+    print(f'{len(live)} stretches of the ports run, {len(live) - len(never)} compared with the original, {len(never)} not: {out / "unchecked.txt"}')
+    print(f'{len(run)} instructions run, {len(run) - left} of them in hand ports, {left} not: {out / "unported.txt"}')
+
+
 def main():
     argv = sys.argv[1:]
     extra = []
@@ -283,8 +327,8 @@ def main():
             # (A difference excused as "other code than the lifted" too: the
             # driver that was not the lifted one may have nothing to do with
             # it.)
-            for x in re.findall(r'^rec (?:diff|foreign|stretch): .*', text, re.M) if a.mode == 'shadow' else []:
-                k = re.sub(r'\b(?=\w*\d)[0-9a-f]+\b', '#', x.split(' differs')[0].split(': ', 2)[-1]) if 'stretch' not in x else x.split(' differs')[0]
+            for x in re.findall(r'^rec (?:diff|foreign|stretch|live): .*', text, re.M) if a.mode in ('shadow', 'ported') else []:
+                k = re.sub(r'\b(?=\w*\d)[0-9a-f]+\b', '#', x.split(' differs')[0].split(': ', 2)[-1]) if not x.startswith(('rec stretch', 'rec live')) else x.split(' differs')[0]
                 if found.setdefault(k, name) == name:
                     print(f'{name}: {x[:230]}', flush=True)
             if not ok:
@@ -292,11 +336,13 @@ def main():
                 print(f'{name}: exit {code}, {c.group(1)[:300] if c else last[0][:300]}', flush=True)
     print(f'{a.mode}: {len(todo)} steps, {sum(s[3] - s[2] for s in todo):.0f} s of the game in {time.time() - w:.0f} s: '
           + ('all equal the recording' if not bad else f'{bad} do not equal the recording'))
-    if a.mode == 'shadow':
-        print(f'shadow: {len(found)} differences between the ports and the original')
+    if a.mode in ('shadow', 'ported'):
+        print(f'{a.mode}: {len(found)} differences between the ports and the original')
         bad += len(found)
     if a.mode == 'cov':
         merge_coverage(out, [s[0] for s in steps()])
+    if a.mode == 'ported':
+        unported(out, [s[0] for s in steps()])
     return 1 if bad else 0
 
 

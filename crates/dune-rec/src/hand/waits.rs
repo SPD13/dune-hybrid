@@ -251,14 +251,17 @@ pub fn audio_test_frequency(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.run(0xa88d, 1)?;
     c.set_reg(SI, 0x3811);
     c.interp(0xa890, 0xa894)?;
-    c.run(0xa894, 2)?;
+    c.run(0xa894, 1)?;
     let t0 = c.timer();
     c.push(t0);
+    c.run(0xa898, 1)?;
     while sound::pcm_done(&mut c, 0xa89b)? {
         c.run(0xa89b, 2)?;
     }
-    c.run(0xa89b, 10)?;
+    c.run(0xa89b, 2)?;
     let t = c.timer();
+    c.set_reg(AX, t);
+    c.run(0xa8a0, 8)?;
     let bx = c.pop();
     c.set_reg(BX, bx);
     let d = pure::sub(W, t, bx);

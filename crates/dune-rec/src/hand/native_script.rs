@@ -261,12 +261,11 @@ fn entry_action(w: &mut World, action: u8, e: u16) -> Option<()> {
             w.set_byte(g::ANSWER_MODE, action - 4);
             w.update::<Economy>(|t| t.answer = 0);
         }
-        // `loc_0a157`: Duncan's, Stilgar's and the smuggler's own ends of a
-        // talk (`loc_024ee`, `loc_02d2c`, `loc_02419`): not modelled.
+        // `loc_0a157`: Duncan's and Stilgar's own ends of a talk (the
+        // smuggler's, `loc_02419`, does nothing).
         9 => match w.word(conv::TALKER) {
-            3 => return nm("Duncan's end of a talk (action 9)"),
-            5 => return nm("Stilgar's end of a talk (action 9)"),
-            0x0d => return nm("the smuggler's end of a talk (action 9)"),
+            DUNCAN => super::native_player::duncan_answered(w),
+            STILGAR => last_battle(w)?,
             _ => {}
         },
         // `loc_0a25b`: the voice's numbers for the scene (sound).
@@ -532,14 +531,48 @@ pub fn speaker_dialogue(w: &mut World, talker: u16) -> Option<()> {
     say_entry(w, list).map(|_| ())
 }
 
-/// `loc_09f40`: the speaker's record (Thufir's sums at the endgame's
-/// stage 4 not modelled; the text box's margins and font: display).
+/// `loc_09f40`: the speaker's record; for Thufir at the endgame's stage 4
+/// first the army for the last battle counted (`loc_01243`): with 1000
+/// men or more, the next stage. (The text box's margins and font:
+/// display.)
 fn text_setup(w: &mut World) -> Option<()> {
     let talker = w.word(conv::TALKER);
     if talker == THUFIR && w.get::<Economy>().endgame_stage == 4 {
-        return nm("Thufir's sums");
+        let men = army_by_the_palace(w)?.iter().fold(0u16, |n, &t| n.wrapping_add(w.byte(t + super::world::troop::SIZE_FIELD) as u16));
+        if men >= 1000 {
+            w.update::<Economy>(|t| t.endgame_stage = t.endgame_stage.wrapping_add(1));
+        }
     }
     w.set_word(0x47a2, (talker & 0xff) * 0x10 + g::CHARACTERS);
+    Some(())
+}
+
+/// `loc_01258` with `loc_01269` or `loc_02d62`: your troops for the last
+/// battle: in training (state 4) with the equipment's bit 4 (atomics), at
+/// the three places by the Harkonnens' palace (138h on).
+fn army_by_the_palace(w: &mut World) -> Option<Vec<u16>> {
+    use super::world::{place, troop};
+    let mut army = Vec::new();
+    for k in 0..3 {
+        super::native_raids::each_troop(w, 0x138 + k * place::SIZE, |w, t, _| {
+            if w.byte(t + troop::STATE) == 4 && w.byte(t + troop::EQUIPMENT) & 4 != 0 {
+                army.push(t);
+            }
+            Some(())
+        })?;
+    }
+    Some(army)
+}
+
+/// `loc_02d2c`, Stilgar told to begin the last battle: the endgame's next
+/// stage, and up to seven of [`army_by_the_palace`] set out for the
+/// Harkonnens' palace (11Ch), a first move made.
+fn last_battle(w: &mut World) -> Option<()> {
+    w.update::<Economy>(|t| t.endgame_stage = t.endgame_stage.wrapping_add(1));
+    for t in army_by_the_palace(w)?.into_iter().take(7) {
+        super::native_moves::set_out(w, t, 0x11c)?;
+        super::native_moves::travel(w, t)?;
+    }
     Some(())
 }
 
@@ -805,8 +838,7 @@ fn speaker_mood(w: &mut World) {
 
 /// After an entry said, for a person outside the map views: unless the
 /// event's kind is positive, the dialogue entry's hook run once (reset to
-/// F66h; Stilgar's, 2CCFh, its answer 1 not modelled). The scene and the voice are
-/// display.
+/// F66h). The scene and the voice are display.
 fn after_entry(w: &mut World) -> Option<()> {
     if w.byte(MAP_VIEW_MODE) != 0 || w.word(conv::TALKER) >= 0x10 {
         return Some(());
@@ -818,14 +850,23 @@ fn after_entry(w: &mut World) -> Option<()> {
     w.set_word(HOOK, 0xf66);
     match hook {
         0xf66 => Some(()),
-        // `loc_02ccf`, Stilgar's: event flag 8; with the answer 1 (yes) his
-        // offer goes on (not modelled).
+        // `loc_02ccf`, Stilgar's offer of the Water of Life: event flag 8;
+        // drunk (answer 1), it kills below 100 charisma; else event flag 2,
+        // three steps of the clock and the scene again.
         0x2ccf => {
             w.set_byte(0x0a, w.byte(0x0a) | 8);
-            if w.get::<Economy>().answer == 1 {
-                return nm("Stilgar's offer taken");
+            if w.get::<Economy>().answer != 1 {
+                return Some(());
             }
-            Some(())
+            if w.get::<Progress>().charisma < 100 {
+                w.set_byte(g::GAME_ENDING, 3);
+                return Some(());
+            }
+            w.set_byte(0x0a, w.byte(0x0a) | 2);
+            w.update::<Situation>(|t| t.jessica_days = 0xff);
+            super::native_seq::run_clock(w, 3)?;
+            w.update::<Progress>(|t| t.talk_reason = 0x11);
+            super::native_travel::scene(w)
         }
         _ => nm("a dialogue entry's hook"),
     }
@@ -836,7 +877,7 @@ fn after_entry(w: &mut World) -> Option<()> {
 /// 1 10 charisma and the reach from 0Ah, else the reach on
 /// (`loc_0a1b3`); Stilgar: his hook; the Harkonnen: the place talked
 /// about discovered; the smuggler's deal opened (`loc_02388`); Duncan's
-/// (`loc_02239`) not modelled.
+/// accounts (`loc_02239`).
 fn reward(w: &mut World) -> Option<()> {
     match w.word(conv::TALKER) {
         JESSICA => {
@@ -857,7 +898,7 @@ fn reward(w: &mut World) -> Option<()> {
             let d5 = if reach < 0x64 { 0x80u8.wrapping_sub((reach / 6) as u8) } else { 0 };
             w.update::<Situation>(|s| s.jessica_days = d5);
         }
-        DUNCAN => return nm("Duncan's reward"),
+        DUNCAN => super::native_player::duncan_accounts(w),
         STILGAR => w.set_word(HOOK, 0x2ccf),
         t => {
             if t == HARKONNEN {
@@ -905,7 +946,7 @@ fn start_speaker(w: &mut World, talker: u16) {
 /// event between two steps. Phase 14h's own idle start (`loc_02ba1`) is
 /// not modelled.
 pub fn idle_player(w: &mut World) -> Option<()> {
-    if w.byte(g::COMM_CALLER) | w.byte(0x4774) | w.byte(0x11c9) != 0 {
+    if w.byte(g::GAME_ENDING) | w.byte(0x4774) | w.byte(0x11c9) != 0 {
         return Some(());
     }
     let phase = w.get::<Progress>().phase;

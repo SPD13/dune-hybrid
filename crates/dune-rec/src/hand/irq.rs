@@ -171,3 +171,112 @@ pub fn hnm_render_timer_callback(m: &mut Machine, start: u16) -> Result<(), Bail
     c.m.cpu.set_flags(f);
     c.ret()
 }
+
+/// The keyboard's port, the speaker's (bit 7: the key taken) and the PIC's.
+const KEYBOARD_PORT: u16 = 0x60;
+const KEYBOARD_ACK: u16 = 0x61;
+const PIC: u16 = 0x20;
+
+/// `loc_0efe7`, the INT 9 handler: the key of the scan code read marked
+/// down (FFh) or up (0) in [`g::KEYS`], and, down, noted as the last one hit
+/// ([`g::KEY_HIT`]); FFh, the keyboard's buffer overrun, clears them all.
+/// The keyboard and the PIC are told it was taken, or, for the codes from
+/// 70h up that the game has no key for, the handler before it is chained.
+/// Ctrl-Alt-Del (the reboot) and Ctrl-C (`reset_keyboard`) are left to the
+/// interpreter.
+pub fn keyboard_callback(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    const KEYS_KNOWN: u16 = 0x5a;
+    const DEL: u8 = 0x53;
+    const C: u8 = 0x2e;
+    entered(start, 0xefe7)?;
+    let mut c = Ctx::new(m);
+    c.check(start, 8)?;
+    let (ax, cx, di, ds) = (c.reg(AX), c.reg(CX), c.reg(DI), c.sreg(DS));
+    for v in [ax, cx, di, ds] {
+        c.push(v);
+    }
+    c.set_sreg(DS, g::GAME_DS);
+    c.set_flag(pc::cpu::DF, false);
+    c.count(7);
+    let key = c.inp(KEYBOARD_PORT);
+    c.count(1);
+    c.set_reg(AX, g::GAME_DS & 0xff00 | key as u16);
+    // AL at F031h, where the paths meet.
+    let mut al = key;
+    if key == 0xff {
+        c.run(0xeff3, 3)?;
+        c.call(entry::CLEAR_KEYBOARD_ARRAY, 0xefe4)?;
+        c.run(0xefe4, 1)?;
+        al = c.reg8(r8::AL);
+    } else {
+        let code = c.reg(AX) & 0x7f;
+        let known = code < KEYS_KNOWN;
+        let down = key & 0x80 == 0;
+        let ctrl = c.byte(g::KEY_CTRL);
+        if known && down {
+            let reboot = key == DEL && c.byte(g::KEYS + 0x38).wrapping_add(ctrl) == 0xfe;
+            if reboot || key == C && ctrl == 0xff {
+                c.m.cpu.ip = 0xeff3;
+                return Err(Bail);
+            }
+        }
+        let path = if !known {
+            0
+        } else if !down {
+            7
+        } else {
+            7 + 4 + 2 + if key == DEL { 5 } else { 0 } + if key == C { 2 } else { 0 }
+        };
+        c.run(0xeff3, 2 + 4 + path)?;
+        c.set_reg(DI, code);
+        if known {
+            let state = if down { 0xff } else { 0 };
+            c.set_reg(DI, g::KEYS + code);
+            c.set_byte(g::KEYS + code, state);
+            al = if down { key } else { 0 };
+            c.set_reg(AX, (key as u16) << 8 | al as u16);
+            if down {
+                c.set_byte(g::KEY_HIT, key);
+            }
+        }
+    }
+    if al >= 0x70 {
+        // F049h: the registers back, and a far jump to the handler before
+        // (its address written into the code at start-up).
+        c.run(0xf031, 2 + 5)?;
+        for r in [DS, DI, CX, AX] {
+            let v = c.pop();
+            if r == DS { c.set_sreg(DS, v) } else { c.set_reg(r, v) }
+        }
+        let (ip, cs) = (c.code_word(0xf04e), c.code_word(0xf050));
+        c.m.cpu.ip = ip;
+        c.set_sreg(CS, cs);
+        return Ok(());
+    }
+    c.check(0xf031, 5)?;
+    c.count(2);
+    let line = c.inp(KEYBOARD_ACK);
+    c.count(2);
+    c.out(KEYBOARD_ACK, line | 0x80);
+    c.count(1);
+    c.set_reg8(r8::AL, line | 0x80);
+    c.check(0xf03b, 2)?;
+    c.count(1);
+    c.out(KEYBOARD_ACK, line & 0x7f);
+    c.count(1);
+    c.set_reg8(r8::AL, line & 0x7f);
+    c.check(0xf03f, 3)?;
+    c.count(2);
+    c.set_flag(IF, false);
+    c.out(PIC, 0x20);
+    c.count(1);
+    c.set_reg8(r8::AL, 0x20);
+    c.run(0xf044, 5)?;
+    let v = c.pop();
+    c.set_sreg(DS, v);
+    for r in [DI, CX, AX] {
+        let v = c.pop();
+        c.set_reg(r, v);
+    }
+    c.iret()
+}

@@ -1134,7 +1134,14 @@ pub fn chankiss(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.call(entry::COPY_GAME_AREA_TO_SCREEN_FB2_TO_FB1, 0x1462)?;
     c.run(0x1462, 3)?;
     c.set_reg(SI, 0x2298);
-    resources::open_resource(&mut c, 0x27, 0x146b)?;
+    scene_icons(&mut c)
+}
+
+/// 1465h: the icons of the list SI from resource 27h, the palette, and the
+/// game area to the screen ([`chankiss`], and a script waiting for the
+/// night). Its first two instructions are in the caller's `run`.
+pub(super) fn scene_icons(c: &mut Ctx) -> Result<(), Bail> {
+    resources::open_resource(c, 0x27, 0x146b)?;
     c.run(0x146b, 1)?;
     c.call(entry::DRAW_ICONS_LIST_AT_SI, 0x146e)?;
     c.run(0x146e, 1)?;

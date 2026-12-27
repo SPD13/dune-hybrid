@@ -49,6 +49,37 @@ pub fn play_sequence(w: &mut World) -> Option<()> {
     nm("a sequence without its end")
 }
 
+/// Why the rules stop at the credits.
+pub const WON: &str = "the end: Arrakis won";
+
+/// `loc_013c8`: the room at the script's `si` (into the player's x low
+/// byte), then its markers' list.
+fn set_room(w: &mut World, si: u16) -> Option<()> {
+    w.set_byte(4, w.code_byte(si)?);
+    let si = si.wrapping_add(1);
+    w.set_word(MARKERS, si);
+    let n = w.code_byte(si)? as u16;
+    w.set_word(NEXT, si.wrapping_add(1).wrapping_add(n));
+    Some(())
+}
+
+/// `loc_00fd9`: the clock run `steps` steps at once: started, a step
+/// waiting run first, then each time the time on and its step.
+pub fn run_clock(w: &mut World, steps: u16) -> Option<()> {
+    w.set_byte(CLOCK_STOPPED, 0);
+    for _ in 0..steps {
+        if w.byte(0x46dd) != 0 {
+            super::native_step::time_step(w)?;
+        }
+        let t = w.time().wrapping_add(1);
+        w.set_word(2, t);
+        w.save.day = t;
+        w.set_byte(0x46dd, 1);
+        super::native_step::time_step(w)?;
+    }
+    Some(())
+}
+
 /// `loc_01707`: the script's next ops, run on while they chain (ops 0, 4
 /// and 6 end in `loc_01707` again) to one that waits (a line said, the
 /// clock run, a drawing) or the end: at FFh the room and sky given back,
@@ -72,14 +103,7 @@ pub fn sequence_step(w: &mut World) -> Option<()> {
         match op {
             // `loc_013c8`: the room (into the player's x low byte), the
             // markers' list (its count, then them); then drawn, and on.
-            0 => {
-                w.set_byte(4, w.code_byte(si)?);
-                si = si.wrapping_add(1);
-                w.set_word(MARKERS, si);
-                let n = w.code_byte(si)? as u16;
-                si = si.wrapping_add(1).wrapping_add(n);
-                w.set_word(NEXT, si);
-            }
+            0 => set_room(w, si)?,
             // `loc_013e4`: the speaker of the next byte says its next line
             // (`loc_09761`); the player's click goes on.
             2 => {
@@ -98,22 +122,13 @@ pub fn sequence_step(w: &mut World) -> Option<()> {
             // `loc_01442`: drawn; it waits.
             0x0c => return Some(()),
             // `loc_01422`: the clock run to the evening (slot 0Dh), a step
-            // at a time (`loc_00fd9` with CX 1: the clock started, a step
-            // waiting run first, then the time on and its step); it waits.
+            // at a time; it waits.
             0x0a => {
                 for _ in 0..16 {
                     if w.time() & 0x0f >= 0x0d {
                         break;
                     }
-                    w.set_byte(CLOCK_STOPPED, 0);
-                    if w.byte(0x46dd) != 0 {
-                        super::native_step::time_step(w)?;
-                    }
-                    let t = w.time().wrapping_add(1);
-                    w.set_word(2, t);
-                    w.save.day = t;
-                    w.set_byte(0x46dd, 1);
-                    super::native_step::time_step(w)?;
+                    run_clock(w, 1)?;
                 }
                 return Some(());
             }
@@ -121,9 +136,22 @@ pub fn sequence_step(w: &mut World) -> Option<()> {
             0x0e | 0x10 => return super::native_script::speaker_dialogue(w, 0x0f),
             // `loc_01474`: `ret`: it waits for the next click.
             8 => return Some(()),
-            0x12 => return nm("a sequence's op 12h (a transition)"),
-            0x14 => return nm("a sequence's op 14h (the ending)"),
-            0x16 => return nm("a sequence's op 16h (the credits)"),
+            // `loc_0148d`: the ending's next room, as op 0, brought in by a
+            // transition; Jessica's head in the corner; it waits.
+            0x12 => {
+                set_room(w, si)?;
+                w.update::<super::situation::Situation>(|t| t.head_animation_step = 0);
+                w.set_word(super::globals::SPEAKER_SLOTS, 0xffff);
+                return Some(());
+            }
+            // `loc_014c9`: the ending's last pictures; it waits.
+            0x14 => return Some(()),
+            // `loc_0167c`: the credits, nobody here any more: the game won.
+            0x16 => {
+                w.set_byte(PLAYING, 0);
+                w.update::<super::progress::Progress>(|t| (t.present, t.party) = (0, 0));
+                return nm(WON);
+            }
             _ => return nm("a sequence's op past the table"),
         }
     }

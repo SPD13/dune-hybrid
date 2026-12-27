@@ -2848,7 +2848,7 @@ fn abandon_location_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
         let v = Location(di).flags(&mut c);
         let v = pure::and(B, v as u16, 0xfd);
         Location(di).set_flags(&mut c, v as u8);
-        c.set_byte(g::COMM_CALLER, 6);
+        c.set_byte(g::GAME_ENDING, 6);
         return c.ret();
     }
     let al = Location(di).kind(&mut c);
@@ -4401,7 +4401,7 @@ fn toggle_map_at(c: &mut Ctx, at: u16, pre: u32) -> Result<(), Bail> {
     c.set_word(g::BOOK_COUNTER_1_FLAGS, 0x80);
     c.set_word(g::BOOK_COUNTER_2_FLAGS, 0x80);
     gfx::draw_on_front_buffer(c, entry::FRIEZE_SIDES_CLOSED_BOOK, 0x1898)?;
-    if c.byte(g::COMM_CALLER) != 0 {
+    if c.byte(g::GAME_ENDING) != 0 {
         c.m.cpu.ip = 0x1898;
         return Err(Bail);
     }
@@ -4416,9 +4416,10 @@ fn toggle_map_at(c: &mut Ctx, at: u16, pre: u32) -> Result<(), Bail> {
     c.call(entry::SET_FB1_AS_ACTIVE_FRAMEBUFFER, 0x18ae)?;
     c.run(0x18ae, 1)?;
     c.call(entry::MUSIC_STEP_IF_ENABLED, 0x18b1)?;
-    c.run(0x18b1, 3)?;
+    c.run(0x18b1, 1)?;
     let t = c.timer();
     c.set_reg(AX, t);
+    c.run(0x18b4, 2)?;
     c.set_word(g::LAST_ACTION_TIME, t);
     super::ui::ui_head_animate_up(c.m, 0x17e6)
 }
@@ -4448,15 +4449,17 @@ pub fn map_hover(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x5c03)?;
     let mut c = Ctx::new(m);
     let e0 = c.word(g::SPRITE_LIST);
+    c.run(start, 3)?;
+    c.set_reg(DI, e0);
     if e0 == 0x194a {
+        c.run(0x5c0d, 1)?;
         let (t1, t0) = (c.timer(), c.word(g::LAST_ACTION_TIME));
-        let t = t1.wrapping_sub(t0);
-        if t >= 0x3e8 {
-            c.run(start, 8)?;
-            c.set_reg(DI, e0);
-            let (t1, t0) = (c.timer(), c.word(g::LAST_ACTION_TIME));
-            let a = pure::sub(W, t1, t0);
-            c.set_reg(AX, a);
+        c.set_reg(AX, t1);
+        let long = t1.wrapping_sub(t0) >= 0x3e8;
+        c.run(0x5c10, 3 + long as u32)?;
+        let a = pure::sub(W, t1, t0);
+        c.set_reg(AX, a);
+        if long {
             c.call(entry::CALL_RESTORE_CURSOR, 0x5c1c)?;
             c.run(0x5c1c, 1)?;
             c.call(entry::DROP_MAP_SPRITE_LIST, 0x5c1f)?;
@@ -4465,16 +4468,7 @@ pub fn map_hover(m: &mut Machine, start: u16) -> Result<(), Bail> {
         }
     }
     let e2 = c.word(g::SPRITE_LIST_2);
-    let pre = 3 + if e0 == 0x194a { 4 } else { 0 };
-    let over = e0 == 0x4710 || e2 == 0x4710;
-    let n = pre + 2 + if e0 == 0x4710 { 1 } else { 3 + if over { 1 } else { 1 } };
-    c.run(start, n)?;
-    c.set_reg(DI, e0);
-    if e0 == 0x194a {
-        let (t1, t0) = (c.timer(), c.word(g::LAST_ACTION_TIME));
-            let a = pure::sub(W, t1, t0);
-        c.set_reg(AX, a);
-    }
+    c.run(0x5c22, 2 + if e0 == 0x4710 { 1 } else { 3 + 1 })?;
     if e0 != 0x4710 {
         c.set_reg(DI, e2);
         if e2 != 0x4710 {
@@ -5341,8 +5335,8 @@ pub fn caption_box(m: &mut Machine, start: u16) -> Result<(), Bail> {
 }
 
 /// `loc_05d6d`: [46ECh] 0; outside the map views ([46EBh] 0) nothing;
-/// in one (positive) `loc_0dbb2` and its frame handler [46EDh] (bails
-/// unless that is [`ui_main_view_map_interface`]); in the map view proper
+/// in one (positive) `loc_0dbb2` and its own redraw [46EDh]
+/// ([`ui_main_view_map_interface`], `redraw_map_frame`); in the map view proper
 /// (bit 7) its redraw with [46EBh] 80h meanwhile (`loc_05b8d`,
 /// `loc_0b6c3`, the shown locations, the troop marker, [3CBEh] 0,
 /// `loc_06715`, the place 46E3h, the troop [46EFh]'s location marked,
@@ -5357,18 +5351,12 @@ pub fn refresh_map_view(m: &mut Machine, start: u16) -> Result<(), Bail> {
         return c.ret();
     }
     if v & 0x80 == 0 {
-        if c.map_view().redraw != 0x5a9a {
-            return Err(Bail);
-        }
         c.run(start, 5)?;
         c.update_map_view(|t| t.changes = 0);
         c.call(entry::CALL_RESTORE_CURSOR, 0x5d7e)?;
-        if c.map_view().redraw != 0x5a9a {
-            c.m.cpu.ip = 0x5d7e;
-            return Err(Bail);
-        }
         c.run(0x5d7e, 1)?;
-        return ui_main_view_map_interface(c.m, 0x5a9a);
+        let redraw = c.map_view().redraw;
+        return c.jump(redraw);
     }
     c.run(start, 4)?;
     c.update_map_view(|t| t.changes = 0);
@@ -6440,7 +6428,7 @@ pub fn map_view_click(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.run(0x5ca5, 3)?;
     if troops::your_particle_at(&mut c, 0x5cb2)? {
         c.run(0x5cb2, 2)?; // jnb; jmp
-        return c.jump(0x872c);
+        return c.jump(entry::TROOP_CLICK);
     }
     c.run(0x5cb2, 3)?;
     let (nearest, distance) = nearest_shown(&mut c, 0x31, 0x5cbc)?;
@@ -6448,7 +6436,7 @@ pub fn map_view_click(m: &mut Machine, start: u16) -> Result<(), Bail> {
     if distance < 0x14 && nearest != cur {
         // Near and another place than the caption's: on at 5FB0h.
         c.run(0x5cbc, 5)?; // cmp; jnb; cmp; je; jmp
-        return c.jump(0x5fb0);
+        return c.jump(entry::PLACE_CLICK);
     }
     c.run(0x5cbc, if distance < 0x14 { 5 } else { 3 })?;
     c.call(entry::DROP_CAPTION, 0x5ccd)?;
@@ -6502,17 +6490,20 @@ pub fn flight_step(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_reg(AX, 0xdbec);
     c.push(0xdbec);
     c.call(entry::HNM_DO_FRAME, 0x4f27)?;
+    c.run(0x4f27, 1)?;
     let t = c.timer();
+    c.set_reg(AX, t);
     let last = c.flight().last_move;
     let d = t.wrapping_sub(last);
-    c.run(0x4f27, if d < 0x300 { 5 } else { 4 })?;
-    c.set_reg(AX, t);
+    c.run(0x4f2a, if d < 0x300 { 4 } else { 3 })?;
     c.set_reg(AX, d);
     if d < 0x300 {
         return ret_mouse(&mut c);
     }
-    c.run(0x4f34, 3)?;
+    c.run(0x4f34, 1)?;
+    let t = c.timer();
     c.set_reg(AX, t);
+    c.run(0x4f37, 2)?;
     c.update_flight(|f| f.last_move = t);
     c.call(entry::ADVANCE_FLIGHT_STEP, 0x4f3d)?;
     for (at, to) in [(0x4f3du16, 0x4a1au16), (0x4f40, 0x407e), (0x4f43, 0x4a00), (0x4f46, 0xb58b)] {
@@ -6523,8 +6514,9 @@ pub fn flight_step(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let di = c.reg(DI);
     let w = c.word(si.wrapping_add(6));
     if di == w {
-        c.m.cpu.ip = 0x4f49;
-        return Err(Bail);
+        c.run(0x4f49, 3)?;
+        c.set_reg(SI, si);
+        return super::story::flight_arrives(c.m, 0x4fb0);
     }
     c.run(0x4f49, 4)?;
     c.set_reg(SI, si);
@@ -7323,4 +7315,89 @@ fn leave_81ec(c: &mut Ctx, at: u16, n: u32) -> Result<(), Bail> {
     c.call(entry::LEAVE_AND_FADE, 0x8249)?;
     c.run(0x8249, 1)?; // jmp
     c.jump(entry::OPEN_ONMAP_RESOURCE)
+}
+
+/// `loc_042d1` and `loc_042e9`: the map put up to choose where to go: from
+/// the worm (42D1h, the intro's script loaded, `load_intro_script`) or by
+/// ornithopter (42E9h: the sky as now, the frame of resource 24h,
+/// [`g::FLIGHT_VIDEO`] 2). The map's menu, clicks and buttons, its view
+/// from 149Ch over the player's place, the places it shows, the frame's
+/// icons ([`g::GAME_FRAME`]) and the pointer's mark.
+pub fn open_travel_map(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    let mut c = Ctx::new(m);
+    match start {
+        0x42d1 => {
+            c.run(start, 1)?;
+            c.call(entry::CLOSE_DIALOGUE_TEXT, 0x42d4)?;
+            c.run(0x42d4, 1)?;
+            c.call(entry::LOAD_INTRO_SCRIPT, 0x42d7)?;
+            c.run(0x42d7, 1 + 2)?;
+        }
+        0x42e9 => {
+            c.run(start, 1)?;
+            c.call(entry::CLOSE_DIALOGUE_TEXT, 0x42ec)?;
+            c.run(0x42ec, 1)?;
+            c.call(entry::SKY_IF_CHANGED, 0x42ef)?;
+            c.run(0x42ef, 2)?;
+            resources::open_resource(&mut c, 0x24, 0x42f5)?;
+            c.run(0x42f5, 3 + 2)?;
+            c.set_byte(g::GAME_FRAME, 1);
+            c.set_byte(g::HEAD_ANIMATION_BLOCKED, 4);
+            c.set_word(g::FLIGHT_VIDEO, 2);
+        }
+        _ => return Err(Bail),
+    }
+    c.set_reg(BP, 0x212e);
+    c.call(entry::CLEAR_POINTS_RING, 0x430b)?;
+    c.run(0x430b, 2)?;
+    c.set_reg(BX, 0x4415);
+    c.call(entry::PUSH_SCREEN, 0x4311)?;
+    c.run(0x4311, 2)?;
+    c.set_reg(AX, 0x1ac8);
+    c.call(entry::SET_CLICK_HANDLER, 0x4317)?;
+    c.run(0x4317, 1)?;
+    c.call(entry::HOLD_TRAVEL, 0x431a)?;
+    c.run(0x431a, 2)?;
+    c.update_map_selection(|t| t.subject = 0);
+    c.call(entry::SET_MARK_AT_MAP_POSITION, 0x4323)?;
+    c.run(0x4323, 3)?;
+    c.update_map_view(|t| t.mode = 1);
+    c.set_reg(SI, 0x1cca);
+    c.call(entry::SET_BUTTONS_SI, 0x432e)?;
+    c.run(0x432e, 3)?;
+    c.set_reg(SI, 0x149c);
+    c.set_reg(DI, 0x46e3);
+    c.call(entry::SET_SOME_MOUSE_RECT, 0x4337)?;
+    c.run(0x4337, 1)?;
+    c.call(entry::COPY_RECT_AT_SI_TO_DI, 0x433a)?;
+    c.run(0x433a, 1)?;
+    c.call(entry::SCENE_24, 0x433d)?;
+    c.run(0x433d, 2)?;
+    c.set_reg(AX, 0x2bc);
+    c.call(entry::PLAY_VOICE_19, 0x4343)?;
+    c.run(0x4343, 1)?;
+    c.call(entry::START_MESSAGE_57, 0x4346)?;
+    c.run(0x4346, 2)?;
+    c.update_map_view(|t| t.redraw = 0x4377);
+    c.call(entry::COPY_VIEW_TO_CLIP_RECT, 0x434f)?;
+    for (at, to) in [(0x434fu16, 0xb6c3u16), (0x4352, 0xc137), (0x4355, 0x5dce)] {
+        c.run(at, 1)?;
+        c.call(to, at + 3)?;
+    }
+    let framed = c.byte(g::GAME_FRAME) != 0;
+    c.run(0x4358, if framed { 4 } else { 2 })?;
+    if framed {
+        resources::open_resource(&mut c, 0x24, 0x4365)?;
+        c.run(0x4365, 2)?;
+        c.set_reg(SI, 0x14c0);
+        c.call(entry::DRAW_ICONS_LIST_AT_SI, 0x436b)?;
+        c.run(0x436b, 1)?;
+        c.call(entry::UPDATE_SCREEN_PALETTE, 0x436e)?;
+    }
+    c.run(0x436e, 1)?;
+    c.call(entry::UPDATE_GAME_AREA_ON_SCREEN, 0x4371)?;
+    c.run(0x4371, 1)?;
+    c.call(entry::PLACE_MAP_POINTER, 0x4374)?;
+    c.run(0x4374, 1)?;
+    c.jump(entry::FADE_PANEL)
 }

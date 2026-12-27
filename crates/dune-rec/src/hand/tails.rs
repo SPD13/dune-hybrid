@@ -50,7 +50,7 @@ pub fn draw_stars(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x02e0)?;
     let mut c = Ctx::new(m);
     c.run(0x02e0, 1)?;
-    c.jump(0x0a44)
+    c.jump(entry::DRAW_SHIP_AMONG_STARS)
 }
 
 /// `intro_load_desert_flyover_video` (06CE) and
@@ -65,7 +65,7 @@ pub fn intro_open_desert_video(m: &mut Machine, start: u16) -> Result<(), Bail> 
     let mut c = Ctx::new(m);
     c.run(start, 2)?;
     c.set_reg(AX, v);
-    c.jump(0x06f3)
+    c.jump(entry::INTRO_OPEN_VIDEO_LOWER)
 }
 
 /// `intro_chani_in_sietch` (0788): scene AL 7 (099Dh).
@@ -74,7 +74,7 @@ pub fn intro_chani_in_sietch(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let mut c = Ctx::new(m);
     c.run(0x0788, 2)?;
     c.set_reg8(r8::AL, 7);
-    c.jump(0x099d)
+    c.jump(entry::HEAD_AT_THE_LEFT)
 }
 
 /// `intro_lady_jessica_2` (0771): the background 2004h (`loc_00978`),
@@ -87,7 +87,7 @@ pub fn intro_lady_jessica_2(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.call(entry::INTRO_SHOW_PLACE_EMPTY, 0x0777)?;
     c.run(0x0777, 2)?;
     c.set_reg8(r8::AL, 1);
-    c.jump(0x099d)
+    c.jump(entry::HEAD_AT_THE_LEFT)
 }
 
 /// `intro_duke_leto` (0995): the background 200Ah (`loc_00978`), then
@@ -116,7 +116,7 @@ pub fn intro_paul_on_red_background(m: &mut Machine, start: u16) -> Result<(), B
     c.run(0x07f4, 2)?;
     sprites::draw_icons(&mut c, 0x1526, 0x07fa)?;
     c.run(0x07fa, 1)?;
-    c.jump(0x0960)
+    c.jump(entry::HEAD_IN_THE_SKY)
 }
 
 /// `ui_click_room_left` (3F24): BP 4 (left), then `ui_click_move_room`.
@@ -134,7 +134,7 @@ pub fn step_time_panel_to_phase_2(m: &mut Machine, start: u16) -> Result<(), Bai
     let mut c = Ctx::new(m);
     c.run(0xd239, 2)?;
     c.set_reg8(r8::CH, 2);
-    c.jump(0xd23f)
+    c.jump(entry::TURN_TIME_PANEL)
 }
 
 /// `loc_0b024`: DH FFh, `loc_0b1af`, then BP AF43h into `loc_0b02c`.
@@ -225,7 +225,7 @@ pub fn intro_somebody_in_sietch(m: &mut Machine, start: u16) -> Result<(), Bail>
     c.run(0x07d5, 3)?;
     c.update_progress(|t| t.present = 0);
     c.set_reg8(r8::AL, 5);
-    c.jump(0x099d)
+    c.jump(entry::HEAD_AT_THE_LEFT)
 }
 
 /// `loc_05406`: the map's centre [4710h]/[4712h] from [11C1h]/[11C3h];
@@ -259,7 +259,7 @@ pub fn push_screen(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.run(0xd329, 1)?;
     c.call(entry::FADE_PANEL, 0xd32c)?;
     c.run(0xd32c, 1)?;
-    c.jump(0xd410)
+    c.jump(entry::HIGHLIGHT_UNDER_MOUSE)
 }
 
 /// `loc_0bc81`: `loc_0ba9e`, `loc_05b5d`, the mouse hidden over A0h,4Fh
@@ -409,7 +409,7 @@ pub fn b18b(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.run(0xb1a6, 2)?;
     resources::open_resource(&mut c, 0x26, 0xb1ac)?;
     c.run(0xb1ac, 1)?;
-    c.jump(0x1877)
+    c.jump(entry::LEAVE_TO_ROOM)
 }
 
 /// `loc_0189a`: the room redrawn: directly (`draw_room_game_screen`)
@@ -418,7 +418,7 @@ pub fn b18b(m: &mut Machine, start: u16) -> Result<(), Bail> {
 pub fn redraw_room_by_transition(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x189a)?;
     let mut c = Ctx::new(m);
-    let f = c.byte(g::COMM_CALLER);
+    let f = c.byte(g::GAME_ENDING);
     c.run(0x189a, 3 + if f != 0 { 1 } else { 2 })?;
     c.set_reg(BP, 0x2db1);
     if f != 0 {
@@ -430,9 +430,10 @@ pub fn redraw_room_by_transition(m: &mut Machine, start: u16) -> Result<(), Bail
     c.call(entry::SET_FB1_AS_ACTIVE_FRAMEBUFFER, 0x18ae)?;
     c.run(0x18ae, 1)?;
     c.call(entry::MUSIC_STEP_IF_ENABLED, 0x18b1)?;
-    c.run(0x18b1, 3)?;
+    c.run(0x18b1, 1)?;
     let t = c.timer();
     c.set_reg(AX, t);
+    c.run(0x18b4, 2)?;
     c.set_word(g::LAST_ACTION_TIME, t);
     c.jump(entry::UI_HEAD_ANIMATE_UP)
 }
@@ -459,7 +460,7 @@ pub fn intro_kynes(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.run(0x07be, 3)?;
     c.set_reg8(r8::AL, 6);
     c.set_reg(BP, 0x12);
-    c.jump(0x099d)
+    c.jump(entry::HEAD_AT_THE_LEFT)
 }
 
 /// `loc_009f5`: `loc_009ef`, `loc_0c0f4`, the music on (`loc_0ad50`)
@@ -718,7 +719,7 @@ pub fn load_language_phrases(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.run(0xd00a, 1)?;
     c.call(entry::ADJUST_SUB_RESOURCE_POINTERS, 0xd00d)?;
     c.run(0xd00d, 1)?;
-    c.jump(0xd01a)
+    c.jump(entry::LOAD_SECOND_PHRASES)
 }
 
 /// `sub_0ed0`: the palace plan's screen: sheet 3Bh's palette
@@ -858,7 +859,7 @@ pub fn intro_desert_sky_next_picture(m: &mut Machine, start: u16) -> Result<(), 
     }
     if n == 0xe {
         c.cmp(B, n as u16, 0xe); // 0867h reads these flags
-        return c.jump(0x0867);
+        return c.jump(entry::JUST_RETURN);
     }
     let ah = if n == 0xd { 0x0a } else { 0x1e };
     c.set_reg8(r8::AH, ah);
@@ -1197,7 +1198,7 @@ pub fn dialogue_area_click(m: &mut Machine, start: u16) -> Result<(), Bail> {
         c.run(0x942a, 3)?;
         c.call(entry::LEAVE_SCREEN, 0x9433)?;
         c.run(0x9433, 1)?;
-        return c.jump(0x0eb9);
+        return c.jump(entry::LEAVE_PALACE_PLAN);
     }
     let f = c.travel().screen_kind;
     let g = c.travel().held;
@@ -1205,7 +1206,7 @@ pub fn dialogue_area_click(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let open = c.text_box().shown;
     c.run(0x942a, 2 + 2 + if f & 3 != 0 { 2 } else { 0 } + if book { 1 } else { 2 + if open != 0 { 1 } else { 3 } })?;
     if book {
-        return c.jump(0x4aad);
+        return c.jump(entry::TOGGLE_FLIGHT_MAP);
     }
     if open != 0 {
         return c.jump(entry::LEAVE_AND_FADE);
@@ -1232,9 +1233,18 @@ pub fn draw_jessica_on_palace_plan(m: &mut Machine, start: u16) -> Result<(), Ba
     let f = c.progress().party;
     if f & 0x80 == 0 {
         c.run(0x0f08, 3)?;
-        return c.jump(0x0960);
+        return c.jump(entry::HEAD_IN_THE_SKY);
     }
-    c.run(0x0f08, 3)?;
+    c.run(0x0f08, 2)?;
+    jessica_in_the_corner(c.m, 0x0f13)
+}
+
+/// `loc_00f13`: Jessica's head (character 7) before the picture drawn,
+/// lowered, as the second of two; then [`head_2d`] beside her.
+pub fn jessica_in_the_corner(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x0f13)?;
+    let mut c = Ctx::new(m);
+    c.run(0x0f13, 1)?;
     c.call(entry::COPY_ACTIVE_FRAMEBUFFER_TO_FRAMEBUFFER_2, 0x0f16)?;
     c.run(0x0f16, 2)?;
     c.update_conversation(|t| t.talker = 7);
@@ -1256,7 +1266,7 @@ pub fn draw_jessica_on_palace_plan(m: &mut Machine, start: u16) -> Result<(), Ba
     c.call(entry::COPY_ACTIVE_FRAMEBUFFER_TO_FRAMEBUFFER_2, 0x0f42)?;
     c.run(0x0f42, 2)?;
     c.set_reg(DX, 0x2d);
-    c.jump(0x0965)
+    c.jump(entry::HEAD_2D)
 }
 
 /// `loc_01707`: the intro script's next step. On the screen 1FAEh a
@@ -1280,7 +1290,7 @@ fn run_script_next_step_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
         c.set_reg(DI, 0x1b56);
         if cursor::inside_rect(&mut c, 0x1715)? {
             c.run(0x1715, 2)?;
-            return c.jump(0x9ed5);
+            return c.jump(entry::TALK_AGAIN);
         }
         c.run(0x1715, 1)?;
     }
@@ -1320,7 +1330,7 @@ fn run_script_next_step_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let f = c.situation().map_interface;
     if f & 0x80 == 0 {
         c.run(0x1758, 3)?;
-        return c.jump(0x0fa7);
+        return c.jump(entry::REDRAW_ROOM_AND_GAUGES);
     }
     c.run(0x1758, 3)?;
     c.call(entry::PICK_MUSIC, 0x1765)?;
@@ -1797,7 +1807,7 @@ pub fn create_save_cl(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let cx = c.reg(CX);
     let cx = pure::add(W, cx, 2);
     c.set_reg(CX, cx);
-    c.jump(0xf27c)
+    c.jump(entry::WRITE_FILE)
 }
 
 /// [`create_save_cl`] called: the game saved to slot CL.
@@ -2124,19 +2134,19 @@ pub fn advance_time_to(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.jump(entry::DRAW_GAUGES)
 }
 
-/// `loc_00d8e`: the communication device's call (unless already on
-/// [47A9h], or no caller: [46D9h] negative): flags cleared; on the map view
+/// `loc_00d8e`: the game is over ([`g::GAME_ENDING`]; not while a message
+/// plays, [47A9h], and once only, bit 7): flags cleared; on the map view
 /// ([0FBh] negative) only the mouse hidden and 186Bh. Else the panel's
 /// buttons, `loc_00d45`, the mouse hidden, `loc_098e6`; the time 16C5h,
-/// the device's head (`loc_00e66`), [11CAh] 1, `loc_09f40`; the caller
-/// [46D9h] (taken, 80h left): its words (BAh + it, `loc_09901`,
-/// `loc_088af`), the frame 2254h (`loc_07b1b`), `loc_0da53`; for a caller
-/// with a face (the byte at 225Dh + it), its head drawn into the frame
+/// its video (`loc_00e66`), [11CAh] 1, `loc_09f40`; the ending
+/// (taken, 80h left): its words (BAh + it, `loc_09901`,
+/// `loc_088af`), the frame 2254h (`loc_07b1b`), `loc_0da53`; for an ending
+/// told by a face (the byte at 225Dh + it), its head drawn into the frame
 /// (`loc_091a0`, the last sprite of [0DBB0h] less 3 at the frame + 1:
 /// `loc_0c2fd`, the next `loc_0c22f`, far [3935h]) and `loc_09efd`.
 /// Then `loc_0c4cd`, [4727h] 0, `loc_0d741`, [47A7h] 1, the screen
 /// pushed (BP 20A2h, BX F66h) and the mouse drawn again.
-pub fn start_comm_call(m: &mut Machine, start: u16) -> Result<(), Bail> {
+pub fn show_game_over(m: &mut Machine, start: u16) -> Result<(), Bail> {
     use pc::cpu::ES;
     entered(start, 0x0d8e)?;
     let mut c = Ctx::new(m);
@@ -2145,7 +2155,7 @@ pub fn start_comm_call(m: &mut Machine, start: u16) -> Result<(), Bail> {
         c.run(0x0d8e, 3)?;
         return c.ret();
     }
-    let k = c.byte(g::COMM_CALLER);
+    let k = c.byte(g::GAME_ENDING);
     if k & 0x80 != 0 {
         c.run(0x0d8e, 2 + 3 + 1)?;
         c.set_reg(AX, 0);
@@ -2169,14 +2179,14 @@ pub fn start_comm_call(m: &mut Machine, start: u16) -> Result<(), Bail> {
     }
     c.run(0x0dbc, 2)?;
     c.update_clock(|k| k.time = 0x16c5);
-    c.call(entry::PLAY_COMM_DEVICE_VIDEO, 0x0dc5)?;
+    c.call(entry::PLAY_GAME_OVER_VIDEO, 0x0dc5)?;
     c.run(0x0dc5, 2)?;
     c.update_travel(|t| t.held = 1);
     c.call(entry::SPEAKER_TEXT_SETUP, 0x0dcd)?;
     c.run(0x0dcd, 7)?;
     c.update_conversation(|t| t.talker = 0xffff);
-    let who = c.byte(g::COMM_CALLER);
-    c.set_byte(g::COMM_CALLER, 0x80);
+    let who = c.byte(g::GAME_ENDING);
+    c.set_byte(g::GAME_ENDING, 0x80);
     let ax = who as u16;
     c.push(ax);
     c.set_reg(AX, ax + 0xba);
@@ -2191,7 +2201,7 @@ pub fn start_comm_call(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.call(entry::CLEAR_FRAME_TASKS, 0x0df1)?;
     let sp = c.reg(pc::cpu::SP);
     let who = c.word_in(pc::cpu::SS, sp);
-    let face = c.byte(g::COMM_CALLER_FACES.wrapping_add(who & 0xff));
+    let face = c.byte(g::ENDING_FACES.wrapping_add(who & 0xff));
     c.run(0x0df1, 5 + if face & 0x80 != 0 { 0 } else { 1 })?;
     let v = c.pop();
     c.set_reg(AX, v);
@@ -2206,9 +2216,9 @@ pub fn start_comm_call(m: &mut Machine, start: u16) -> Result<(), Bail> {
         // The face: the sheet's sprite count / 2 - 3, at the box + 1.
         let face = (c.lods(W, ES) >> 1).wrapping_sub(3);
         c.set_reg(AX, face);
-        let x = c.word(g::COMM_FRAME).wrapping_add(1);
+        let x = c.word(g::ENDING_FRAME).wrapping_add(1);
         c.set_reg(DX, x);
-        let y = c.word(g::COMM_FRAME_Y0).wrapping_add(1);
+        let y = c.word(g::ENDING_FRAME_Y0).wrapping_add(1);
         c.set_reg(BX, y);
         c.push(face);
         c.call(entry::DRAW_SPRITE, 0x0e16)?;
@@ -2548,7 +2558,7 @@ pub fn draw_map_place_panel(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let a = pure::or(W, cx, bx);
     c.set_reg(AX, a);
     if none {
-        return c.jump(0x571a);
+        return c.jump(entry::DRAW_NO_TROOPS);
     }
     c.call(entry::OPEN_ONMAP_RESOURCE, 0x56d6)?;
     c.run(0x56d6, 3)?;
@@ -2723,4 +2733,305 @@ pub fn play_intro_scene(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.call(entry::SHOW_PHRASE, 0x02db)?;
     c.run(0x02db, 1)?;
     c.jump(entry::HIDE_TEXT_BOX)
+}
+
+/// `loc_0095d`: the sky and sheet 2Dh ([`intro_draw_sky_and_sheet_2d`]),
+/// then [`head_in_the_sky`].
+pub fn intro_sky_with_head(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x095d)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::INTRO_DRAW_SKY_AND_SHEET_2D, 0x0960)?;
+    head_in_the_sky(c.m, 0x0960)
+}
+
+/// `loc_00960`: the picture drawn kept as the background, then
+/// [`head_2d`] at the left (DX 0).
+pub fn head_in_the_sky(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x0960)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::COPY_ACTIVE_FRAMEBUFFER_TO_FRAMEBUFFER_2, 0x0963)?;
+    c.run(0x0963, 1 + 2)?;
+    c.set_reg(DX, 0);
+    head_2d_shown(&mut c)
+}
+
+/// `loc_00965`: talking head 2Dh, DX to the right, before the picture.
+pub fn head_2d(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x0965)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 2)?;
+    head_2d_shown(&mut c)
+}
+
+/// [`head_2d`] past its first two instructions (in the caller's `run`).
+fn head_2d_shown(c: &mut Ctx) -> Result<(), Bail> {
+    c.set_reg8(r8::AL, 0x2d);
+    c.call(entry::SETUP_INTRO_TALKING_HEAD, 0x096a)?;
+    c.run(0x096a, 2)?;
+    c.update_text_box(|t| t.words = 1);
+    c.jump(entry::REDRAW_DIALOGUE_SCENE)
+}
+
+/// `loc_00eb9`: back from the palace's plan to the room: one head again,
+/// the clock on, bit 80h of the scene's flags, and the room redrawn by
+/// transition 4.
+pub fn leave_palace_plan(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x0eb9)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 3)?;
+    c.set_reg(AX, 0);
+    c.update_conversation(|t| t.two_heads = 0);
+    c.call(entry::START_CLOCK, 0x0ec1)?;
+    c.run(0x0ec1, 4)?;
+    c.update_conversation(|t| t.scene_flags = 0xff);
+    c.set_reg8(r8::AL, 4);
+    c.set_reg(DX, 0);
+    c.call(entry::REDRAW_ROOM_BY_TRANSITION, 0x0ecd)?;
+    c.run(0x0ecd, 1)?;
+    c.jump(entry::ROOM_ARRIVE)
+}
+
+/// `loc_00fa7`: the pointer hidden, the room redrawn by transition 2Ah,
+/// then the gauges.
+pub fn redraw_room_and_gauges(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x0fa7)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::CALL_RESTORE_CURSOR, 0x0faa)?;
+    c.run(0x0faa, 2)?;
+    c.set_reg8(r8::AL, 0x2a);
+    c.call(entry::REDRAW_ROOM_BY_TRANSITION, 0x0faf)?;
+    c.run(0x0faf, 1)?;
+    c.jump(entry::DRAW_GAUGES)
+}
+
+/// `loc_02555`: voice 0Ah started, and sprite 1Bh drawn at (8Ch, 27h):
+/// a picture of the shipment's scene ([`super::videos::ship_spice_to_emperor`]).
+pub fn shipment_picture(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x2555)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 2)?;
+    c.set_reg8(r8::AL, 0x0a);
+    c.call(entry::AUDIO_START_VOC, 0x255a)?;
+    c.run(0x255a, 4)?;
+    c.set_reg(DX, 0x8c);
+    c.set_reg(BX, 0x27);
+    c.set_reg(AX, 0x1b);
+    c.jump(entry::DRAW_SPRITE_CLOBBERING_BX_DX)
+}
+
+/// `loc_026a6`: the shipment's scene over: the game area kept behind it,
+/// and the head's panel.
+pub fn shipment_scene_over(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x26a6)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::COPY_GAME_AREA_TO_SCREEN_FB2_TO_FB1, 0x26a9)?;
+    c.run(0x26a9, 1)?;
+    c.jump(entry::UI_DRAW_HEAD_AND_SHOULDERS)
+}
+
+/// `loc_02cc7`, a frame task: the rectangle 1478h by transition 0Ah.
+pub fn shimmer_task(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x2cc7)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 3)?;
+    c.set_reg8(r8::AL, 0x0a);
+    c.set_reg(SI, 0x1478);
+    c.jump(entry::TRANSITION_FRONT_BUFFER_TO_SCREEN)
+}
+
+/// 06F3h: video AX (10h, 11h) opened one screen line and a half down the
+/// buffer (1E0h), its first frame.
+pub fn intro_open_video_lower(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x06f3)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 2)?;
+    let active = c.screen_buffers().active;
+    c.update_screen_buffers(|t| t.active = active.wrapping_add(0x1e0));
+    c.jump(entry::HNM_LOAD_FIRST_FRAME)
+}
+
+/// 0867h: `ret`, [`intro_desert_sky_next_picture`]'s way out.
+pub fn just_return(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    match start {
+        0x0867 | 0x5719 => {}
+        _ => return Err(Bail),
+    }
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.ret()
+}
+
+/// `loc_01877`: the way back from the book or the globe to the room: the
+/// screens left, the talk's mode as before, the globe's tasks stopped, the
+/// book's counters hidden, the gauges drawn (D75Ah), then the room by
+/// transition 34h ([`redraw_room_by_transition`]).
+pub fn leave_to_room(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x1877)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::LEAVE_SCREENS, 0x187a)?;
+    c.run(0x187a, 1)?;
+    c.call(entry::LEAVE_MAP_SCREEN, 0x187d)?;
+    c.run(0x187d, 3)?;
+    let mode = c.byte(g::TALK_MODE_SAVED);
+    c.set_reg8(r8::AL, mode);
+    c.set_byte(g::TALK_MODE, mode);
+    c.call(entry::REMOVE_GLOBE_FRAME_TASKS, 0x1886)?;
+    c.run(0x1886, 4)?;
+    c.set_word(g::BOOK_COUNTER_1_FLAGS, 0x80);
+    c.set_word(g::BOOK_COUNTER_2_FLAGS, 0x80);
+    gfx::draw_on_front_buffer(&mut c, entry::FRIEZE_SIDES_CLOSED_BOOK, 0x1898)?;
+    c.run(0x1898, 1)?;
+    c.set_reg8(r8::AL, 0x34);
+    redraw_room_by_transition(c.m, 0x189a)
+}
+
+/// `loc_04aad`: the flight's map shown or hidden (bit 80h of the marker),
+/// drawn when it comes back.
+pub fn toggle_flight_map(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x4aad)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 3)?;
+    let marker = c.flight().marker as u16;
+    let marker = c.xor(B, marker, 0x80) as u8;
+    c.update_flight(|t| t.marker = marker);
+    if marker & 0x80 == 0 {
+        c.call(entry::OPEN_ZOOMED_MAP_WITH_POINTS, 0x4ab7)?;
+        c.run(0x4ab7, 1)?;
+    }
+    c.ret()
+}
+
+/// `loc_0571a`: phrase 66h (no troop there) at the pen, DX across, in
+/// colours F5FBh.
+pub fn draw_no_troops(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x571a)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 2)?;
+    c.save(&[DX]);
+    c.call(entry::FONT_GET_DRAW_POSITION, 0x571e)?;
+    c.run(0x571e, 4)?;
+    c.restore(&[DX]);
+    c.set_reg(CX, 0xf5fb);
+    c.set_reg(AX, 0x66);
+    c.jump(entry::FONT_DRAW_STRING_WITH_COLOR_AT_POS)
+}
+
+/// `loc_0d01a`: the phrases of the second kind (resource 9Ah on, by the
+/// language) loaded at the first list's place ([47B0h]), unless they are
+/// already. CX, SI kept.
+pub fn load_second_phrases(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0xd01a)?;
+    let mut c = Ctx::new(m);
+    let which = c.byte(g::LANGUAGE).wrapping_add(0x9a);
+    let loaded = c.byte(g::PHRASE_LOADED);
+    c.run(start, if which == loaded { 5 } else { 4 + 6 })?;
+    c.set_reg8(r8::AL, which);
+    if which == loaded {
+        c.cmp(B, which as u16, loaded as u16);
+        return c.ret();
+    }
+    c.save(&[SI]);
+    c.set_byte(g::PHRASE_LOADED, which);
+    c.set_reg(AX, which as u16);
+    c.set_reg(SI, which as u16);
+    let [offset, segment] = [c.word(0x47b0), c.word(0x47b2)];
+    c.set_reg(DI, offset);
+    c.set_sreg(pc::cpu::ES, segment);
+    c.call(entry::OPEN_RESOURCE_BY_INDEX_SI_INTO_ESDI, 0xd035)?;
+    c.run(0xd035, 2)?;
+    c.save(&[CX]);
+    c.call(entry::ADJUST_SUB_RESOURCE_POINTERS, 0xd039)?;
+    c.run(0xd039, 3)?;
+    c.restore(&[SI, CX]);
+    c.ret()
+}
+
+/// `loc_0d23f`: the date and time's panel (the elements 1AF4h) turned to
+/// its phase CH (0 to 2; its sprite's number by 3): in two steps of one
+/// sprite, 0Ah ticks between them, the date and time drawn over each.
+pub fn turn_time_panel(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    const PANEL: u16 = 0x1af4;
+    entered(start, 0xd23f)?;
+    let mut c = Ctx::new(m);
+    let to = c.reg8(r8::CH);
+    let sprite = c.word(PANEL + 0x0a);
+    let (third, at) = (sprite / 3, (sprite % 3) as u8);
+    let up = to >= at;
+    c.run(start, if to == at { 7 + 1 } else { 7 + 2 + !up as u32 + 6 })?;
+    c.set_reg(SI, PANEL);
+    c.set_reg8(r8::CL, 3);
+    if to == at {
+        c.set_reg(AX, (at as u16) << 8 | third & 0xff);
+        c.cmp(B, to as u16, at as u16);
+        return c.ret();
+    }
+    let step = if up { 1u16 } else { 0xffff };
+    c.set_reg(AX, step);
+    c.save(&[AX, SI]);
+    for (at, ret) in [(0xd259u16, 0xd265u16), (0xd270, 0xd27c)] {
+        if at == 0xd270 {
+            c.run(0xd268, 2)?;
+            super::waits::wait_ticks(&mut c, 0x0a, 0xd26e)?;
+            c.run(0xd26e, 6)?;
+            c.restore(&[AX, SI]);
+        }
+        let panel = c.reg(SI);
+        let step = c.reg(AX);
+        for field in [0x0au16, 0x18] {
+            let sprite = c.word(panel.wrapping_add(field));
+            c.set_word(panel.wrapping_add(field), sprite.wrapping_add(step));
+        }
+        c.set_reg(CX, 2);
+        c.call(entry::DRAW_UI_ELEMENTS_LIST_AT_DS_SI, ret)?;
+        c.run(ret, 1)?;
+        c.call(entry::UI_DRAW_DATE_AND_TIME_INDICATOR, ret + 3)?;
+    }
+    c.run(0xd27f, 1)?;
+    c.ret()
+}
+
+/// `loc_00f48`, "wait for the evening": before the day's slot 0Ch, the time
+/// moved on to it ([`advance_time_to`]; from the first two slots the sky
+/// is shown two later first). In phase 14h the room view's waits are cut
+/// short by 3E8h ticks.
+pub fn wait_for_evening(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    const EVENING: u16 = 0x0c;
+    entered(start, 0x0f48)?;
+    let mut c = Ctx::new(m);
+    let now = c.game_time();
+    let slot = now & 0x0f;
+    if slot >= EVENING {
+        c.run(start, 5)?;
+        c.set_reg(BX, now);
+        c.set_reg(AX, now & 0xff00 | slot);
+        c.cmp(B, slot, EVENING);
+        return c.jump(entry::NOTHING);
+    }
+    let early = slot < 2;
+    c.run(start, if early { 11 } else { 8 })?;
+    c.set_reg(BX, now);
+    c.set_reg(AX, now & 0xff00 | slot);
+    c.push(now);
+    if early {
+        c.set_reg(AX, now & 0xff00 | (now + 2) & 0xff);
+        c.call(entry::SKY_REFRESH, 0x0f5f)?;
+    }
+    let waited = c.progress().phase == 0x14;
+    c.run(0x0f5f, 6 + waited as u32)?;
+    let now = c.pop();
+    c.set_reg(AX, now & 0xfff0 | EVENING);
+    if !waited {
+        return advance_time_to(c.m, 0x0f95);
+    }
+    c.call(entry::ADVANCE_TIME_TO, 0x0f8e)?;
+    c.run(0x0f8e, 2)?;
+    let last = c.word(g::LAST_ACTION_TIME);
+    let last = c.sub(W, last, 0x3e8);
+    c.set_word(g::LAST_ACTION_TIME, last);
+    c.ret()
 }

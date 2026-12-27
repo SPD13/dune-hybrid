@@ -44,7 +44,7 @@ if [ -f $DAY13 ]; then
     --save $DAY13 --seconds 200 --rec shadow --call-each 6 --call-only $FLY_ONLY --call-ms 3000 \
     --rec-report $S/v-$T-f.tsv --out $S/v-$T-f > $S/v-$T-f.log 2>&1
   # The videos called one at a time, 20 s each, long calls checked
-  # (REC_BUDGET): `play_comm_device_video` (0E66h) and
+  # (REC_BUDGET): `play_game_over_video` (0E66h) and
   # `play_wormsuit_video` (0E77h), which the 3 s calls above cut short.
   want g && REC_FROM=68 REC_BUDGET=2000000000 REC_EVENTS=33554432 \
   $B --dir "$GAME" --cmd "ADP220 SBP2227 ENG" --events "61.5:key:1:1,61.6:key:1:0,$FLY" \

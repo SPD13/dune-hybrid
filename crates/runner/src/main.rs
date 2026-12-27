@@ -315,11 +315,11 @@ fn rec_report(rec: &pc::rec::Rec, tsv: Option<&std::path::Path>, total: u64) {
         println!("rec: bails in hand ports {}, in generated code {}, in the drivers' code {}", rec.bails_by[0], rec.bails_by[1], rec.bails_by[2]);
         let mut g: Vec<_> = rec.generated_at.iter().map(|(ip, (n, b))| (*n, *b, *ip)).collect();
         g.sort_unstable_by(|a, b| b.cmp(a));
-        let g: Vec<String> = g.iter().take(20).map(|(n, b, ip)| format!("{ip:04x}:{n}/{b}")).collect();
+        let g: Vec<String> = g.iter().take(200).map(|(n, b, ip)| format!("{ip:04x}:{n}/{b}")).collect();
         println!("rec generated code entered at (runs/bails): {}", g.join(" "));
         let mut lc: Vec<_> = rec.leader_calls.iter().collect();
         lc.sort_by(|a, b| b.1.cmp(a.1));
-        let lc: Vec<String> = lc.iter().take(30).map(|((s, t), n)| format!("{s}:{t:04x}x{n}")).collect();
+        let lc: Vec<String> = lc.iter().take(200).map(|((s, t), n)| format!("{s}:{t:04x}x{n}")).collect();
         println!("rec: calls to block leaders without an entry ({}): {}", rec.leader_calls.len(), lc.join(" "));
         if rec.inplace {
             println!("rec: {} interrupts taken in place ({} in generated code), {} of them past the deadline; generated code handed back to a hand port {} times", rec.inplace_irqs, rec.inplace_generated, rec.inplace_late, rec.handoffs);
@@ -1077,6 +1077,16 @@ fn main() -> ExitCode {
     }
     if let (Some(dir), Some(tr)) = (&args.rooms, &tracker) {
         rooms::capture(&mut m, dir, tr.clone());
+    }
+    if let Some(path) = std::env::var_os("REC_PORTCOV")
+        && let Some(cov) = m.rec.as_ref().and_then(|r| r.portcov.as_ref())
+    {
+        let mut text: String = cov.0.iter().enumerate().filter(|(_, h)| **h != 0).map(|(ip, _)| format!("i {ip:04x}\n")).collect();
+        // REC_LIVE: the stretches run, how often started, and checked.
+        for ((at, len), (runs, checked)) in &m.rec.as_ref().unwrap().live_runs {
+            text += &format!("s {at:04x} {len} {runs} {checked}\n");
+        }
+        fs::write(&path, text).unwrap_or_else(|e| panic!("{path:?}: {e}"));
     }
     if let (Some(path), Some(c)) = (&args.coverage, &m.coverage) {
         fs::write(path, c.to_text()).unwrap_or_else(|e| panic!("{}: {e}", path.display()));

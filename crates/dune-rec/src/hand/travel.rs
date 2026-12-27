@@ -31,8 +31,8 @@ pub struct Travel {
     /// 1: 1 a picture, 2 the game area; 4, 8 set by other views); while
     /// set the talking head does not animate up.
     pub screen_kind: u8,
-    /// [11CAh]: set while the travel is held (a call on the communicator,
-    /// a dialogue); the flight's step waits.
+    /// [11CAh]: set while the travel is held (the game over, a
+    /// dialogue); the flight's step waits.
     pub held: u8,
     /// [11CBh]: nonzero keeps the heading (no steering to the target;
     /// counted down by `loc_04944` for a far target).

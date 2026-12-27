@@ -311,7 +311,7 @@ fn step(w: &mut World, t: u16) -> Option<(u16, u16)> {
 
 /// `loc_08308`: the troop's steps of a tick
 /// ([`troop_moves::steps_per_tick`]); still, it has arrived.
-fn travel(w: &mut World, t: u16) -> Option<()> {
+pub(super) fn travel(w: &mut World, t: u16) -> Option<()> {
     steps(w, t, troop_moves::steps_per_tick(w.byte(t + troop::EQUIPMENT)))
 }
 

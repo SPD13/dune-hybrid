@@ -219,11 +219,12 @@ fn set_cf_ret(c: &mut Ctx) -> Result<(), Bail> {
 pub fn wait_processing_frame_tasks_interruptable(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0xe353)?;
     let mut c = Ctx::new(m);
-    c.run(start, 3)?;
+    c.run(start, 2)?;
     let ax = c.reg(AX);
     c.push(ax);
     let t0 = c.timer();
     c.push(t0);
+    c.run(0xe358, 1)?;
     let target = c.reg(BP);
     c.call(target, 0xe35a)?;
     c.run(0xe35a, 2)?;
@@ -255,12 +256,13 @@ pub fn wait_processing_frame_tasks_interruptable(m: &mut Machine, start: u16) ->
         } else {
             c.call(code::PAUSE_IF_P_KEY_PRESSED, 0xe37b)?;
         }
+        c.run(0xe37b, 1)?;
         let now = c.timer();
+        c.set_reg(AX, now);
         let (bx, bp) = (c.reg(BX), c.reg(BP));
         let passed = now.wrapping_sub(bx);
         let more = passed < bp;
-        c.run(0xe37b, if more { 4 } else { 6 })?;
-        c.set_reg(AX, now);
+        c.run(0xe37e, if more { 3 } else { 5 })?;
         let p = pure::sub(W, now, bx);
         c.set_reg(AX, p);
         if !more {

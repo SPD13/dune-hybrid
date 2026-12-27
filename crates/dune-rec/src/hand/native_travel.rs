@@ -85,7 +85,7 @@ fn enter_location(w: &mut World, p: u16) -> Option<()> {
         let (cx, dx) = super::native_raids::sides(w, p)?;
         if dx == 0 {
             if cx != 0 {
-                w.set_byte(g::COMM_CALLER, 4);
+                w.set_byte(g::GAME_ENDING, 4);
             }
             return Some(());
         }
@@ -369,17 +369,9 @@ fn visit_smuggler(w: &mut World, di: u16) -> Option<()> {
             return nm("no smuggler for the palace");
         }
     }
-    w.set_word(g::CHARACTERS + 0xd0 + 0x0c, si);
-    let debt = w.word(si + 0x0e);
+    super::native_player::meet_smuggler(w, si);
     let today = (w.time() >> 4) as u8;
-    let (flags, patience) = (w.byte(si + 2), w.byte(si + 1));
-    let dd = st::debt_days(today, w.byte(si + 0x10), debt);
-    w.update::<Progress>(|t| {
-        t.smuggler_flags = flags;
-        t.smuggler_debt = debt;
-        t.debt_days = dd;
-        t.smuggler_patience = patience;
-    });
+    let flags = w.byte(si + 2);
     let Some((offered, _)) = st::first_offer(w.word(0), w.byte(g::ITEMS_OFFERED)) else {
         return nm("a smuggler with nothing offered");
     };
@@ -412,6 +404,11 @@ fn room_arrive(w: &mut World) -> Option<()> {
         return nm("the night attack at a Harkonnen place");
     }
     w.update::<Progress>(|t| t.talked_here = 0);
+    scene(w)
+}
+
+/// `loc_035ad`: the scene of the room begins ([`room_arrive`]).
+pub fn scene(w: &mut World) -> Option<()> {
     if w.byte(0x11c9) != 0 {
         return nm("a scene on the way (the travel's screen)");
     }
@@ -573,7 +570,7 @@ fn fly_route(w: &mut World, p: u16) -> Option<u16> {
             // A place found on the way: the flight lands there.
             return Some(target);
         }
-        if w.byte(g::COMM_CALLER) != 0 {
+        if w.byte(g::GAME_ENDING) != 0 {
             break;
         }
     }

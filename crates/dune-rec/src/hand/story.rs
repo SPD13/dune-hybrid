@@ -413,8 +413,8 @@ set_flag!(
     clear_redraw, 0x1bb2, 0x473b, 0
 );
 set_flag!(
-    /// `loc_0215f`: [46D9h] = 7.
-    set_46d9_to_7, 0x215f, g::COMM_CALLER, 7
+    /// `loc_0215f`: the game over by the Emperor ([`g::GAME_ENDING`] 7).
+    end_by_the_emperor, 0x215f, g::GAME_ENDING, 7
 );
 set_word!(
     /// `loc_01392`: the UI list [2220h] = 1FBAh, as a sequence step shows a
@@ -964,11 +964,11 @@ fn revisit_harkonnen_place_frame(m: &mut Machine, start: u16) -> Result<(), Bail
     c.run(start, 4)?;
     let di = c.word(g::PLACE);
     enter_location_at(&mut c, di, 0x1bfa)?;
-    let f = c.byte(g::COMM_CALLER);
+    let f = c.byte(g::GAME_ENDING);
     let still = c.progress().harkonnen_place;
     c.run(0x1bfa, 2 + (f != 0) as u32 + 2 + if still != 0 { 1 } else { 2 })?;
     if f != 0 {
-        c.set_byte(g::COMM_CALLER, 6);
+        c.set_byte(g::GAME_ENDING, 6);
     }
     if still != 0 {
         return c.ret();
@@ -1271,21 +1271,26 @@ pub fn answer_buy(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let di = current_smuggler(&mut c);
     c.set_reg(DI, di);
     super::rule_paths::hit(c.m, "deal: bought", true);
-    c.call(0x23e6, 0x242d)?;
+    c.call(entry::BUY_FROM_SMUGGLER_ON_CREDIT, 0x242d)?;
     c.run(0x242d, 2 + 3)?;
     answered(&mut c, smuggler_trade::answer::BUY)
 }
 
 /// `loc_02431`: the answer "refuse" (2): the smuggler takes offence
 /// ([`smuggler_trade::refusal`]; answer 3), or drops the price.
+/// (2432h is past its first instruction, a `nop`.)
 pub fn answer_refuse(m: &mut Machine, start: u16) -> Result<(), Bail> {
-    entered(start, 0x2431)?;
+    let nop = match start {
+        0x2431 => 1,
+        0x2432 => 0,
+        _ => return Err(Bail),
+    };
     let mut c = Ctx::new(m);
     if c.conversation().talker != who::SMUGGLER {
-        c.run(start, 3 + 2 + 3)?;
+        c.run(start, nop + 2 + 2 + 3)?;
         return answered(&mut c, smuggler_trade::answer::REFUSE);
     }
-    c.run(start, 3 + 3)?;
+    c.run(start, nop + 2 + 3)?;
     let di = current_smuggler(&mut c);
     c.set_reg(DI, di);
     math::rand_masked_zero(&mut c, 7, 0x2448)?;
@@ -1353,7 +1358,7 @@ pub fn answer_haggle(m: &mut Machine, start: u16) -> Result<(), Bail> {
             c.update_economy(|t| t.smuggler_mood = mood);
             let al = (draw as u8 & 1).wrapping_add(answers).wrapping_sub(patience);
             c.set_reg(AX, draw & 0xff00 | al as u16);
-            c.call(0x23d5, 0x2494)?;
+            c.call(entry::HAGGLE_SMUGGLER_PRICE, 0x2494)?;
             c.run(0x2494, 1 + 3)?;
             answered(&mut c, smuggler_trade::answer::HAGGLE)
         }
@@ -1508,7 +1513,7 @@ pub fn close_message(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let h = c.progress().message_param;
     c.run(start, if h == 0x0c { 3 } else { 2 })?;
     if h == 0x0c {
-        c.call(entry::SET_46D9_TO_7, 0x28eb)?;
+        c.call(entry::END_BY_THE_EMPEROR, 0x28eb)?;
     }
     let f = c.conversation().caller;
     c.run(0x28eb, 3)?;
@@ -2314,7 +2319,7 @@ fn enter_location_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
         if dx == 0 {
             c.run(0x5054, if cx == 0 { 4 } else { 5 })?;
             if cx != 0 {
-                c.set_byte(g::COMM_CALLER, 4);
+                c.set_byte(g::GAME_ENDING, 4);
             }
             return c.ret();
         }
@@ -2876,7 +2881,7 @@ pub fn map_place_watch(m: &mut Machine, start: u16) -> Result<(), Bail> {
     if r != 0 {
         return c.ret();
     }
-    c.set_byte(g::COMM_CALLER, 2);
+    c.set_byte(g::GAME_ENDING, 2);
     c.ret()
 }
 
@@ -5298,7 +5303,7 @@ pub fn spice_demand_day(m: &mut Machine, start: u16) -> Result<(), Bail> {
     if f & 0x10 == 0 {
         // [11BBh] set: 215Fh.
         c.run(0x20ae, 7 + 2)?;
-        c.set_byte(g::COMM_CALLER, 7);
+        c.set_byte(g::GAME_ENDING, 7);
         return c.ret();
     }
     // 2131h: reminders.
@@ -5312,7 +5317,7 @@ pub fn spice_demand_day(m: &mut Machine, start: u16) -> Result<(), Bail> {
         c.run(0x20ae, 8 + 2)?;
         let a = pure::sub(W, ax, day);
         c.set_reg(AX, a);
-        c.set_byte(g::COMM_CALLER, 7);
+        c.set_byte(g::GAME_ENDING, 7);
         return c.ret();
     }
     c.run(0x20ae, 12)?;
@@ -5334,7 +5339,7 @@ pub fn spice_demand_day(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_reg8(r8::AL, code);
     let _ = a;
     if code == 0 {
-        c.set_byte(g::COMM_CALLER, 7);
+        c.set_byte(g::GAME_ENDING, 7);
         return c.ret();
     }
     c.set_reg(AX, (code as u16) << 8 | 0x0b);
@@ -5769,15 +5774,16 @@ pub fn scene_refresh(m: &mut Machine, start: u16) -> Result<(), Bail> {
 fn refresh_at(c: &mut Ctx) -> Result<(), Bail> {
     c.run(0x2e52, 1)?;
     c.call(entry::SCENE_START, 0x2e55)?;
+    c.run(0x2e55, 1)?;
     let t = c.timer();
+    c.set_reg(AX, t);
     let k = c.conversation().scene_count;
     let note = |c: &mut Ctx| {
-        c.set_reg(AX, t);
         c.set_word(g::LAST_ACTION_TIME, t);
         c.cmp(B, k as u16, 0);
     };
     if k != 0 {
-        c.run(0x2e55, 5)?;
+        c.run(0x2e58, 4)?;
         note(c);
         return c.ret();
     }
@@ -5788,14 +5794,14 @@ fn refresh_at(c: &mut Ctx) -> Result<(), Bail> {
         c.or(B, al as u16, al as u16);
     };
     if al & 0x80 != 0 {
-        c.run(0x2e55, 8)?;
+        c.run(0x2e58, 7)?;
         head(c);
         return travel_step(c);
     }
     let kind = c.progress().place_kind;
     if kind != 0xff {
         let p = c.sequence().playing;
-        c.run(0x2e55, 12)?;
+        c.run(0x2e58, 11)?;
         head(c);
         c.cmp(B, kind as u16, 0xff);
         c.cmp(B, p as u16, 0);
@@ -5806,14 +5812,14 @@ fn refresh_at(c: &mut Ctx) -> Result<(), Bail> {
     }
     let mode = c.travel().screen_kind;
     if mode != 0 {
-        c.run(0x2e55, 12)?;
+        c.run(0x2e58, 11)?;
         head(c);
         c.cmp(B, kind as u16, 0xff);
         c.cmp(B, mode as u16, 0);
         return c.ret();
     }
     let si = c.conversation().first_speaker;
-    c.run(0x2e55, if si == 0 { 15 } else { 18 })?;
+    c.run(0x2e58, if si == 0 { 14 } else { 17 })?;
     head(c);
     c.cmp(B, kind as u16, 0xff);
     c.cmp(B, 0, 0);
@@ -6023,8 +6029,7 @@ pub fn room_arrive(m: &mut Machine, start: u16) -> Result<(), Bail> {
 /// `loc_04057`: into the room DX (DL the room, DH the place type) at the
 /// position BX ([`loc_040c3`] first): [4] / [6] set, the previous room in
 /// [0Dh]; unless [46EBh] is negative the arrival (`loc_02dbf`). The room
-/// 3002h (the palace's first room) goes on at `loc_016fc` (not ported:
-/// bails there).
+/// 3002h (the Harkonnens' palace) is the game won ([`super::ending::won`]).
 pub fn enter_room(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x4057)?;
     let mut c = Ctx::new(m);
@@ -6037,10 +6042,6 @@ fn enter_room_at(c: &mut Ctx) -> Result<(), Bail> {
     let dx = c.reg(DX);
     let bx = c.reg(BX);
     let f = c.map_view().mode;
-    if f & 0x80 == 0 && dx == 0x3002 {
-        c.m.cpu.ip = 0x405a;
-        return Err(Bail);
-    }
     c.run(0x405a, if f & 0x80 != 0 { 8 } else { 10 })?;
     c.update_player(|p| p.x = dx);
     let old = c.progress().room;
@@ -6053,6 +6054,9 @@ fn enter_room_at(c: &mut Ctx) -> Result<(), Bail> {
         return c.ret();
     }
     c.cmp(W, dx, 0x3002);
+    if dx == 0x3002 {
+        return super::ending::won(c.m, 0x16fc);
+    }
     room_arrive(c.m, 0x2dbf)
 }
 
@@ -6243,8 +6247,14 @@ fn step_3ff5(c: &mut Ctx) -> Result<(), Bail> {
         c.or(B, bh as u16, bh as u16);
         return enter_room_at(c);
     }
-    c.run(0x3ffe, 6)?;
-    c.or(B, 0, 0);
+    c.run(0x3ffe, 2)?;
+    place_at(c, 0x4002)
+}
+
+/// `loc_04002`: the place at the map's position (DX, BL), if there is one
+/// ([`step_3ff5`]).
+fn place_at(c: &mut Ctx, at: u16) -> Result<(), Bail> {
+    c.run(at, 4)?;
     let x = c.reg8(r8::BL) as i8 as i16 as u16;
     c.set_reg(AX, x);
     c.set_reg(BX, x);
@@ -6773,7 +6783,7 @@ fn new_time_1b23(c: &mut Ctx) -> Result<(), Bail> {
     let v = c.pop();
     c.update_phrase_args(|t| t.slots[super::phrase_args::SKILLS] = v);
     c.call(entry::REVISIT_HARKONNEN_PLACE, 0x1b90)?;
-    let k = c.byte(g::COMM_CALLER);
+    let k = c.byte(g::GAME_ENDING);
     if k != 0 {
         c.run(0x1b90, 2)?;
         c.cmp(B, k as u16, 0);
@@ -6959,7 +6969,7 @@ fn scene_record_3551(c: &mut Ctx) -> Result<(), Bail> {
 pub fn clock_step(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x2b2a)?;
     let mut c = Ctx::new(m);
-    let (a, b, d) = (c.byte(g::COMM_CALLER), c.sequence().playing, c.travel().screen_kind);
+    let (a, b, d) = (c.byte(g::GAME_ENDING), c.sequence().playing, c.travel().screen_kind);
     // Not in a scene, a talk or with the head held.
     c.run(0x2b2a, 5)?;
     c.set_reg8(r8::AL, a | b | d);
@@ -7177,7 +7187,7 @@ fn next_event_2bd2(c: &mut Ctx) -> Result<(), Bail> {
     c.run(0x2c66, 1)?;
     c.call(entry::RELEASE_CLOCK, 0x2c69)?;
     c.run(0x2c69, 2)?;
-    tasks::remove_task(c, 0x2cc7, 0x2c6f)?;
+    tasks::remove_task(c, entry::SHIMMER_TASK, 0x2c6f)?;
     c.run(0x2c6f, 1)?;
     c.call(entry::RESET_DIALOGUE, 0x2c72)?;
     c.run(0x2c72, 8)?;
@@ -7841,4 +7851,433 @@ pub fn place_troop_marker(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_reg(BP, super::characters::record(who as u16));
     c.set_reg(DI, slot);
     c.ret()
+}
+
+/// `loc_0a157`, a talk's action 9, by who talks: Duncan on to
+/// [`end_of_talk`], Stilgar to [`send_troops_to_the_palace`]; the
+/// smuggler's and anyone else's does nothing.
+pub fn end_of_talk_action(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0xa157)?;
+    let mut c = Ctx::new(m);
+    let talker = c.conversation().talker;
+    let (cost, next) = match talker {
+        3 => (4, Some(0x24ee)),
+        5 => (6, Some(0x2d2c)),
+        who::SMUGGLER => (8, Some(0x2419)),
+        _ => (8, None),
+    };
+    c.run(start, cost)?;
+    c.set_reg(AX, talker);
+    match next {
+        Some(next) => c.jump(next),
+        None => {
+            c.cmp(W, talker, who::SMUGGLER);
+            c.ret()
+        }
+    }
+}
+
+/// `loc_02419`: the smuggler's end of a talk: nothing.
+pub fn smuggler_end_of_talk(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x2419)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.ret()
+}
+
+/// The Harkonnens' palace ([`send_troops_to_the_palace`]).
+const HARKONNEN_PALACE: u16 = 0x11c;
+/// Room on the stack for the troops sent, and how many are, at most.
+const SENT_ROOM: u16 = 0x32;
+const SENT: u16 = 7;
+
+/// `loc_02d2c`: the last battle, Stilgar told to begin it: the endgame's
+/// next stage, and the armed troops in training at the three places from
+/// 138h ([`troops::list_armed_troop`], seven at most) set out for the
+/// Harkonnens' palace and move.
+pub fn send_troops_to_the_palace(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x2d2c)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 5)?;
+    let stage = pure::inc(B, c.economy().endgame_stage as u16) as u8;
+    c.update_economy(|t| t.endgame_stage = stage);
+    let list = c.reg(SP).wrapping_sub(SENT_ROOM);
+    c.set_reg(SP, list);
+    c.set_reg(BX, list);
+    c.set_reg(BP, 0x2d62);
+    c.call(entry::FOR_THREE_RECORDS, 0x2d3b)?;
+    c.run(0x2d3b, 2)?;
+    let end = c.reg(BX);
+    c.set_word(end, 0);
+    c.set_reg(SI, list);
+    loop {
+        let at = c.reg(SI);
+        let troop = c.word(at);
+        c.run(0x2d41, if troop == 0 { 3 } else { 8 })?;
+        c.lods(W, DS);
+        if troop == 0 {
+            break;
+        }
+        c.save(&[SI]);
+        c.set_reg(SI, troop);
+        c.save(&[SI]);
+        c.set_reg(DI, HARKONNEN_PALACE);
+        c.call(entry::TROOP_SET_OUT, 0x2d50)?;
+        c.run(0x2d50, 2)?;
+        c.restore(&[SI]);
+        c.call(entry::TROOP_MOVE, 0x2d54)?;
+        c.run(0x2d54, 5)?;
+        c.restore(&[SI]);
+        let past = list.wrapping_add(2 * SENT);
+        c.set_reg(AX, past);
+        if c.reg(SI) >= past {
+            break;
+        }
+    }
+    c.run(0x2d5e, 2)?;
+    let sp = c.add(W, list, SENT_ROOM);
+    c.set_reg(SP, sp);
+    c.ret()
+}
+
+/// `loc_02ccf`, once Stilgar has offered the Water of Life: event bit 8,
+/// and, when the player drinks it (answer 1), after his voice (or 258h
+/// ticks): with charisma 64h or more it is survived (event bit 2, two
+/// transitions, three steps of the clock) and the scene goes on with talk
+/// reason 11h; with less it kills ([`g::GAME_ENDING`] 3).
+pub fn water_of_life(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x2ccf)?;
+    let mut c = Ctx::new(m);
+    let answer = c.economy().answer;
+    c.run(start, 4)?;
+    let events = c.progress().event_flags;
+    c.update_progress(|t| t.event_flags = events | 8);
+    if answer != 1 {
+        c.cmp(B, answer as u16, 1);
+        return c.ret();
+    }
+    c.call(entry::CALL_RESTORE_CURSOR, 0x2cde)?;
+    c.run(0x2cde, 1)?;
+    let quiet = c.call_zf(entry::IS_VOC_PCM_PLAYING, 0x2ce1)?;
+    c.run(0x2ce1, if quiet { 3 } else { 2 })?;
+    if quiet {
+        waits::wait_or_input(&mut c, 0x258, 0x2ce9)?;
+        c.run(0x2ce9, 1)?;
+    } else {
+        c.call(entry::WHILE_VOICE_PLAYING, 0x2cee)?;
+    }
+    let charmed = c.progress().charisma >= 0x64;
+    c.run(0x2cee, if charmed { 7 } else { 4 })?;
+    if !charmed {
+        c.set_byte(g::GAME_ENDING, 3);
+        return c.ret();
+    }
+    let events = c.progress().event_flags;
+    c.update_progress(|t| t.event_flags = events | 2);
+    c.update_situation(|t| t.jessica_days = 0xff);
+    screen::transition_drawn(&mut c, entry::NOTHING, 0x38, 0x2d07)?;
+    c.run(0x2d07, 2)?;
+    waits::wait_ticks(&mut c, 0x3e8, 0x2d0d)?;
+    c.run(0x2d0d, 1)?;
+    c.call(entry::CLOSE_DIALOGUE_BOX, 0x2d10)?;
+    c.run(0x2d10, 3)?;
+    screen::transition_drawn(&mut c, entry::NOTHING, 0x36, 0x2d18)?;
+    c.run(0x2d18, 2)?;
+    time::run_clock(&mut c, 3, 0x2d1e)?;
+    c.run(0x2d1e, 2)?;
+    c.update_progress(|t| t.talk_reason = 0x11);
+    c.jump(entry::SCENE_START)
+}
+
+/// `loc_02997` (AL 0) and `loc_02993` (AL 6): the communicator hung up:
+/// the unread messages noted ([`g::MESSAGE_NUMBER`]) and, with a caller
+/// on it, its line ended, the text cleared, the device drawn at rest and
+/// the room gone on with, talk reason AL. A scene begun meanwhile stays;
+/// else the pointer's scan (`D280h`).
+pub fn hang_up(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    let (reason, own) = match start {
+        0x2997 => (0, 1),
+        0x2993 => (6, 2),
+        _ => return Err(Bail),
+    };
+    let mut c = Ctx::new(m);
+    let caller = c.conversation().caller;
+    c.run(start, own + if caller == 0 { 5 } else { 6 })?;
+    c.set_reg8(r8::AL, reason);
+    let unread = c.economy().unread_messages;
+    c.set_reg8(r8::BL, unread);
+    c.update_situation(|t| t.message_number = unread);
+    if caller == 0 {
+        c.cmp(B, 0, 0);
+        return c.ret();
+    }
+    c.save(&[AX]);
+    c.call(entry::LINE_DONE, 0x29ac)?;
+    c.run(0x29ac, 1)?;
+    c.call(entry::CLEAR_TEXT_STATE, 0x29af)?;
+    c.run(0x29af, 1)?;
+    c.call(entry::SET_SCREEN_AS_ACTIVE_FRAMEBUFFER, 0x29b2)?;
+    c.run(0x29b2, 1)?;
+    c.call(entry::COMM_DRAW_CALLER, 0x29b5)?;
+    c.run(0x29b5, 1)?;
+    c.call(entry::CLOSE_MESSAGE, 0x29b8)?;
+    c.run(0x29b8, 4)?;
+    c.update_progress(|t| t.message_param = 0);
+    c.restore(&[AX]);
+    let reason = c.reg8(r8::AL);
+    c.update_progress(|t| t.talk_reason = reason);
+    c.call(entry::ASK_REDRAW, 0x29c4)?;
+    c.run(0x29c4, 1)?;
+    c.call(entry::PLACE_PANEL_BACK, 0x29c7)?;
+    c.run(0x29c7, 1)?;
+    c.call(0x2dd3, 0x29ca)?;
+    let scene = c.conversation().scene_count;
+    c.run(0x29ca, 3)?;
+    c.cmp(B, scene as u16, 0);
+    if scene != 0 {
+        return c.ret();
+    }
+    c.jump(entry::FADE_PANEL)
+}
+
+/// `loc_024a3`, Duncan's remark told: before phase 10h just bit 10h of
+/// Jessica's flags. Later the shipment is settled: the amount chosen
+/// dropped, bit 1 of [`g::SHIPMENT_FLAGS`] set, and the Emperor's answer
+/// by the share sent ([`grade_be`]) among the messages (0Bh; 7 on; the
+/// sixth, all he asked, also counted at [`g::SPICE_DEMAND_LAPSED`]).
+pub fn duncan_told(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x24a3)?;
+    let mut c = Ctx::new(m);
+    let early = c.progress().phase < 0x10;
+    c.run(start, if early { 4 } else { 3 })?;
+    if early {
+        let jessica = CharacterAt(0x0fe8);
+        let flags = jessica.flags(&mut c);
+        let flags = c.or(B, flags as u16, 0x10) as u8;
+        jessica.set_flags(&mut c, flags);
+        return c.ret();
+    }
+    c.call(entry::MARK_LAST_ENTRY, 0x24b3)?;
+    c.run(0x24b3, 3)?;
+    let flags = c.economy().shipment_flags;
+    c.update_economy(|t| (t.shipment_chosen, t.shipment_flags) = (0, flags | 1));
+    c.call(entry::GRADE_BE, 0x24c1)?;
+    let grade = c.reg8(r8::AH).wrapping_add(7);
+    let full = grade == 0x0c;
+    c.run(0x24c1, 4 + full as u32 + 1)?;
+    c.set_reg(AX, (grade as u16) << 8 | 0x0b);
+    if full {
+        let n = c.byte(g::SPICE_DEMAND_LAPSED);
+        c.set_byte(g::SPICE_DEMAND_LAPSED, n.wrapping_add(1));
+    }
+    c.jump(entry::ADD_MESSAGE)
+}
+
+/// `loc_02239`, Duncan asked about the smugglers: no answer yet (3 with
+/// spice left to pay with), the topic the one owed for the longest
+/// time (its debt's day; none whose last talk ended badly), else the next
+/// one with a debt after [113Fh], which is then noted there
+/// ([`select_smuggler`]; its place's name in [`g::PHRASE_ARG_SKILLS`]).
+/// With no debt at all nothing is selected.
+pub fn pick_creditor(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    const LAST_TOLD: u16 = 0x113f;
+    let (first, size) = (g::SMUGGLERS, 0x11u16);
+    entered(start, 0x2239)?;
+    let mut c = Ctx::new(m);
+    let spice = c.economy().spice;
+    c.run(start, 7 + (spice != 0) as u32 + 1)?;
+    c.set_reg(AX, spice);
+    c.update_economy(|t| t.answer = if spice != 0 { 3 } else { 0 });
+    c.update_progress(|t| (t.smuggler_debt, t.answer_count) = (0, 0));
+    c.call(entry::BANDS_B4, 0x2253)?;
+    c.run(0x2253, 2)?;
+    c.set_reg(SI, first);
+    c.call(entry::GET_INGAME_DAY_Q, 0x2259)?;
+
+    let today = c.reg8(r8::AL);
+    let mut ah = c.reg8(r8::AH);
+    let mut at = SmugglerAt(first);
+    let (mut longest, mut picked) = (0u8, c.reg(DI));
+    let mut cost = 1;
+    loop {
+        cost += 2;
+        if at.debt(&mut c) != 0 {
+            cost += 2;
+            if at.flags(&mut c) & 0x60 == 0 {
+                ah = today.wrapping_sub(at.debt_since(&mut c));
+                cost += 4;
+                if ah > longest {
+                    cost += 2;
+                    (longest, picked) = (ah, at.0);
+                }
+            }
+        }
+        at = SmugglerAt(at.0.wrapping_add(size));
+        cost += 3;
+        if at.location(&mut c) == 0xff {
+            break;
+        }
+    }
+    cost += 3;
+    c.set_reg(DI, picked);
+    c.set_reg8(r8::DL, longest);
+    let mut found = Some(picked);
+    if longest == 0 {
+        let last = c.word(LAST_TOLD);
+        cost += 2;
+        let mut at = last;
+        loop {
+            at = at.wrapping_add(size);
+            cost += 3;
+            if c.byte(at) == 0xff {
+                at = first;
+                cost += 1;
+            }
+            cost += 2;
+            if SmugglerAt(at).debt(&mut c) != 0 {
+                cost += 1;
+                break;
+            }
+            cost += 2;
+            if at == last {
+                found = None;
+                break;
+            }
+        }
+        if found.is_some() {
+            found = Some(at);
+        }
+        c.set_reg(SI, at);
+    }
+    c.run(0x2259, cost + 1)?;
+    c.set_reg8(r8::AH, ah);
+    let Some(at) = found else {
+        let at = c.reg(SI);
+        c.cmp(W, at, at);
+        return c.ret();
+    };
+    if longest == 0 {
+        c.set_word(LAST_TOLD, at);
+    }
+    c.set_reg(SI, at);
+    c.call(entry::SELECT_SMUGGLER, 0x22a6)?;
+    c.run(0x22a6, 5)?;
+    let at = c.reg(SI);
+    let place = SmugglerAt(at).location(&mut c) as u16;
+    let place = c.add(W, place, 0);
+    c.set_reg(AX, place);
+    c.set_word(g::PHRASE_ARG_SKILLS, place);
+    c.ret()
+}
+
+/// `loc_04ffb`, "skip to the destination": the flight's steps taken at
+/// once, C8h at most, until the ornithopter is over its target
+/// ([`land`]); a place found on the way ([`g::TALK_REASON`] set by
+/// `map_place_watch`) stops it there, as do the C8h steps, which count
+/// for the desert's 20h ([`g::DESERT_COUNTDOWN`]).
+pub fn skip_to_destination(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x4ffb)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 2)?;
+    c.set_word(g::PICTURE_FLAGS, 0);
+    c.call(entry::HNM_CLOSE_RESOURCE, 0x5004)?;
+    c.run(0x5004, 2)?;
+    c.update_travel(|t| t.no_target = 0);
+    c.set_reg(CX, 0xc8);
+    loop {
+        c.run(0x500c, 2)?;
+        c.save(&[CX]);
+        c.call(entry::ADVANCE_FLIGHT_STEP, 0x5010)?;
+        c.run(0x5010, 1)?;
+        c.call(entry::GET_MAP_POSITION, 0x5013)?;
+        c.run(0x5013, 1)?;
+        c.call(entry::MAP_FUNC, 0x5016)?;
+        let target = c.travel().target;
+        let there = c.reg(DI) == c.word(target.wrapping_add(6));
+        c.set_reg(SI, target);
+        // (On to 4FC3h, or to `map_place_watch`: two more either way.)
+        c.run(0x5016, 3 + 2)?;
+        if there {
+            c.restore(&[CX]);
+            return land(c.m, 0x4fc3);
+        }
+        c.update_progress(|t| t.talk_reason = 0);
+        c.call(entry::MAP_PLACE_WATCH, 0x5027)?;
+        let reason = c.progress().talk_reason;
+        let found = reason != 0;
+        let left = c.pushed(0).wrapping_sub(1);
+        let on = !found && left != 0;
+        c.run(0x5027, 3 + if on { 0 } else { 1 })?;
+        c.restore(&[CX]);
+        c.set_reg(CX, left);
+        c.cmp(B, reason as u16, 0);
+        if on {
+            continue;
+        }
+        if !found {
+            return land(c.m, 0x4fc3);
+        }
+        c.run(0x5031, 2)?;
+        let countdown = c.byte(g::DESERT_COUNTDOWN);
+        let countdown = c.add(B, countdown as u16, 0x20) as u8;
+        c.set_byte(g::DESERT_COUNTDOWN, countdown);
+        return c.jump(entry::SCENE_REFRESH);
+    }
+}
+
+/// `loc_04fc3`: the flight over its target: the figures' places in the
+/// room drawn by lot, the flight's record cleared; an ornithopter
+/// ridden (screen kind 1) is one more of the place's; the place entered
+/// ([`place_at`]).
+pub fn land(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x4fc3)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::RAND, 0x4fc6)?;
+    let kind = c.travel().screen_kind;
+    let ridden = kind & 3 == 1;
+    c.run(0x4fc6, 7 + if ridden { 2 } else { 0 } + 1)?;
+    let lot = c.reg8(r8::AL);
+    c.set_byte(g::ROOM_SEAT_SHIFT, lot);
+    c.update_flight(|t| t.flying = 0);
+    c.update_travel(|t| t.screen_kind = 0);
+    c.set_reg8(r8::AL, (kind & 3).wrapping_sub(1));
+    if ridden {
+        let target = c.travel().target;
+        c.set_reg(DI, target);
+        let ornithopters = c.byte(target.wrapping_add(0x15));
+        c.set_byte(target.wrapping_add(0x15), ornithopters.wrapping_add(1));
+    }
+    c.call(entry::RELEASE_TRAVEL, 0x4fe2)?;
+    c.run(0x4fe2, 1)?;
+    c.call(entry::CALL_RESTORE_CURSOR, 0x4fe5)?;
+    c.run(0x4fe5, 1)?;
+    c.call(entry::SET_BUTTONS_FOR_SCREEN, 0x4fe8)?;
+    c.run(0x4fe8, 5)?;
+    let target = c.travel().target;
+    let place = Location(target);
+    let (x, y) = (place.x(&mut c), place.y(&mut c));
+    c.set_reg(DI, target);
+    c.set_reg(BX, y);
+    c.set_reg(DX, x);
+    c.update_travel(|t| t.target = 0);
+    place_at(&mut c, 0x4002)
+}
+
+/// `loc_04fb0`: the flight, watched, over its target: the picture's flags
+/// cleared, whether an ornithopter is ridden noted for the place's
+/// picture ([`g::SAL_FLAGS`]; the worm's video closed when not), then
+/// [`land`].
+pub fn flight_arrives(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x4fb0)?;
+    let mut c = Ctx::new(m);
+    let ridden = c.travel().screen_kind & 1;
+    c.run(start, if ridden != 0 { 5 } else { 6 })?;
+    c.set_word(g::PICTURE_FLAGS, 0);
+    c.set_reg8(r8::AL, ridden);
+    c.set_byte(g::SAL_FLAGS, ridden);
+    if ridden == 0 {
+        c.call(entry::HNM_CLOSE_RESOURCE, 0x4fc3)?;
+    }
+    land(c.m, 0x4fc3)
 }

@@ -197,7 +197,7 @@ pub(super) fn load_first_frame(c: &mut Ctx) -> Result<(), Bail> {
     c.call(code::HNM_RESET_BUFFERS, 0xca40)?;
     let flags = c.video_state().flags;
     let no_prefetch = flags & 0x40 != 0;
-    c.run(0xca40, 4 + if no_prefetch { 3 } else { 3 })?;
+    c.run(0xca40, 4 + if no_prefetch { 0 } else { 3 })?;
     let v = c.video_state().frame;
     let frame = c.inc(W, v);
     let v = c.video_state().fetched;
@@ -212,7 +212,7 @@ pub(super) fn load_first_frame(c: &mut Ctx) -> Result<(), Bail> {
             c.call(code::HNM_PREFETCH, 0xca56)?;
             let sp = c.reg(pc::cpu::SP);
             let left = c.word_in(pc::cpu::SS, sp).wrapping_sub(1);
-            c.run(0xca56, 2 + if left == 0 { 3 } else { 2 })?;
+            c.run(0xca56, 2 + if left == 0 { 0 } else { 2 })?;
             c.pop();
             c.set_reg(CX, left);
             if left == 0 {
@@ -220,8 +220,10 @@ pub(super) fn load_first_frame(c: &mut Ctx) -> Result<(), Bail> {
             }
         }
     }
+    c.run(0xca59, 1)?;
     let now = c.timer();
     c.set_reg(AX, now);
+    c.run(0xca5c, 2)?;
     c.update_video_state(|t| t.frame_tick = now);
     c.ret()
 }
@@ -549,50 +551,171 @@ pub fn hnm_read_header(m: &mut Machine, start: u16) -> Result<(), Bail> {
 }
 
 /// `loc_0cb61`, `hnm_prefetch` once its video is all read (no frames or no
-/// file left): unless bit 0 of the video's flags (a next video to set up,
-/// left to the original), the video marked done ([0DBE7h] bit 0) and, once
+/// file left): with bit 0 of the video's flags the next one set up
+/// ([`next_video`]), else the video marked done ([0DBE7h] bit 0) and, once
 /// nothing read is left to decode ([0DC1Ah] 0), closed (bit 1,
-/// `hnm_close_resource`). Flags: the `cmp`'s, or the close's.
-fn video_end(c: &mut Ctx) -> Result<(), Bail> {
+/// `hnm_close_resource`). Flags: the `cmp`'s, or the close's. True to go
+/// on reading ahead (at CB00h).
+fn video_end(c: &mut Ctx) -> Result<bool, Bail> {
     let v = c.video_state();
     if v.flags & 1 != 0 {
-        c.m.cpu.ip = 0xcb61;
-        return Err(Bail);
+        return next_video(c);
     }
-    let close = v.buffered == 0;
-    // test, jz; or, cmp, jnz; then or, call, or the ret
-    c.run(0xcb61, 2 + 3 + if close { 2 } else { 1 })?;
+    // test, jz; or, cmp (what is read, the timer's handler's too)
+    c.run(0xcb61, 2 + 2)?;
     c.update_video_state(|t| t.playing |= 1);
-    c.cmp(W, v.buffered, 0);
-    if !close {
-        return c.ret();
+    let buffered = c.video_state().buffered;
+    c.cmp(W, buffered, 0);
+    let close = buffered == 0;
+    c.run(0xcb56, 1 + if close { 2 } else { 1 })?; // jnz; or, call, or the ret
+    if close {
+        c.update_video_state(|t| t.playing |= 2);
+        c.call(entry::HNM_CLOSE_RESOURCE, 0xcb60)?;
+        c.run(0xcb60, 1)?;
     }
-    c.update_video_state(|t| t.playing |= 2);
-    c.call(entry::HNM_CLOSE_RESOURCE, 0xcb60)?;
-    c.run(0xcb60, 1)?;
-    c.ret()
+    c.ret()?;
+    Ok(false)
+}
+
+/// CB68h: the next video of a chain read ahead behind the one that plays,
+/// once the ring has room for 1000h bytes: the counters reset (the frames
+/// read so far become the last one to show). A video that is not the open
+/// one is found by its flag's name: without bit 8 or a size its header is
+/// read (`hnm_read_header`, the read-ahead goes on at the next call), else
+/// its place and size are copied from the table. With bit 4 of its flags
+/// its four colour tables (resource 61h + the video) go into the ring
+/// first, each a pointer after a chunk header 0Ah and the mark "mm". True
+/// to go on reading ahead.
+fn next_video(c: &mut Ctx) -> Result<bool, Bail> {
+    c.run(0xcb61, 4)?;
+    c.set_reg(CX, 0x1000);
+    if !hnm::ring_has_room(c, 0xcb6e)? {
+        c.run(0xcb6e, 2)?;
+        c.ret()?;
+        return Ok(false);
+    }
+    c.run(0xcb6e, 3)?;
+    let read = c.video_state().fetched;
+    c.set_reg(AX, read);
+    c.call(entry::HNM_RESET_COUNTERS, 0xcb76)?;
+    c.run(0xcb76, 1)?; // the timer's handler's too
+    c.update_video_state(|t| t.last_frame = read);
+    c.run(0xcb79, 1)?;
+    c.call(entry::HNM_CLEAR_FLAG_MSB, 0xcb7c)?;
+
+    let v = c.video_state();
+    let video = v.video_open;
+    c.run(0xcb7c, 3)?;
+    c.set_reg(AX, video);
+    if video != v.video {
+        c.run(0xcb85, 1)?;
+        c.call(entry::GET_HNM_RESOURCE_FLAG_NAME_PTR, 0xcb88)?;
+        let entry_end = c.reg(BX);
+        let placed = c.byte(entry_end) & 8 != 0;
+        let sized = c.word(entry_end.wrapping_sub(6)) != 0;
+        if !(placed && sized) {
+            c.run(0xcb88, if placed { 4 } else { 2 } + 2)?;
+            c.update_video_state(|t| t.video = video);
+            c.call(entry::HNM_READ_HEADER, 0xcb4b)?;
+            c.run(0xcb4b, 1)?;
+            c.ret()?;
+            return Ok(false);
+        }
+        c.run(0xcb88, 4 + 4)?;
+        c.update_video_state(|t| t.video = video);
+        video::copy_rect_to(c, entry_end.wrapping_sub(8), g::HNM_BODY_OFFSET, 0xcb9f)?;
+        c.run(0xcb9f, 1)?;
+        c.movs(B); // its flags
+    }
+
+    let v = c.video_state();
+    let colours = v.flags & 4 != 0;
+    c.run(0xcba0, 8 + 2 + if colours { 3 } else { 1 })?;
+    c.update_video_state(|t| (t.file_left, t.file_offset) = (t.body_size, t.body_offset));
+    c.set_reg(AX, (v.body_offset >> 16) as u16);
+    if !colours {
+        return Ok(true);
+    }
+    c.set_reg(AX, v.video.wrapping_add(0x61));
+    c.call(entry::OPEN_RESOURCE_BY_INDEX, 0xcbc8)?;
+    c.run(0xcbc8, 2)?;
+    let mut table = c.word(g::SPRITE_SHEET);
+    c.set_reg(BP, table);
+    c.set_reg(CX, 4);
+    for left in (0..4u16).rev() {
+        c.run(0xcbcf, 3)?;
+        fill_pointer(c);
+        c.set_reg(AX, 2);
+        c.call(entry::HNM_ADVANCE_READ_PTR, 0xcbd9)?;
+        c.run(0xcbd9, 4)?;
+        c.set_reg(AX, 0x0a);
+        c.stos(W);
+        let chunk = c.reg(DI);
+        c.set_reg(SI, chunk);
+        c.call(entry::HNM_ADVANCE_CHUNK, 0xcbe2)?;
+        c.run(0xcbe2, 15)?;
+        let segment = c.word(g::SPRITE_SHEET_SEGMENT);
+        let size = c.word_at(segment, table);
+        c.push(size);
+        c.push(segment);
+        fill_pointer(c);
+        for word in [0x6d6d, table] {
+            c.set_reg(AX, word);
+            c.stos(W);
+        }
+        for _ in 0..2 {
+            let word = c.pop();
+            c.set_reg(AX, word);
+            c.stos(W);
+        }
+        table = table.wrapping_add(size);
+        c.set_reg(BP, table);
+        c.set_reg(AX, 8);
+        c.call(entry::HNM_ADVANCE_READ_PTR, 0xcc02)?;
+        c.run(0xcc02, 1)?;
+        c.set_reg(CX, left);
+    }
+    c.run(0xcc04, 1)?; // the timer's handler plays from here on
+    c.set_byte(g::HNM_FLAG_MSB, 0x80);
+    c.run(0xcc09, 1)?;
+    Ok(true)
+}
+
+/// ES:DI = where the file's data goes in the ring buffer.
+fn fill_pointer(c: &mut Ctx) {
+    let [offset, segment] = c.video_state().fill;
+    c.set_reg(DI, offset);
+    c.set_sreg(ES, segment);
 }
 
 /// `hnm_prefetch` (CB1A): more of the HNM file read ahead. While the
 /// part wanted ([0DC20h]) is done, the next one is set up (`loc_0cd8f`,
 /// `loc_0cc0c`) as long as frames are left ([0DBEAh] not [0DBEEh]) and
-/// so is the file ([0DC08h]:[0DC0Ah]); else (the next video, from
-/// CB61h) the original goes on. A part is read up to the next 2 KB
+/// so is the file ([0DC08h]:[0DC0Ah]); else the video is over, or its
+/// chain's next one set up ([`video_end`]). A part is read up to the next 2 KB
 /// boundary of the file (unless [0DBFEh] bit 7), once the buffer has
 /// room (`loc_0cc2b`; CF: not now), by `loc_0cdbf`.
 pub fn hnm_prefetch(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0xcb1a)?;
     let mut c = Ctx::new(m);
+    let mut set_up = false; // a next video's: on at CB00h
     loop {
         let cx = c.video_state().part_size;
-        if cx == 0 {
-            c.run(0xcb1a, 2)?;
-            c.set_reg(CX, 0);
+        if cx == 0 || set_up {
+            if !set_up {
+                c.run(0xcb1a, 2)?;
+                c.set_reg(CX, 0);
+            }
+            set_up = false;
             let (a, b) = (c.video_state().fetched, c.video_state().stop_frame);
             c.run(0xcb00, 3)?;
             c.set_reg(AX, a);
             if a == b {
-                return video_end(&mut c);
+                if !video_end(&mut c)? {
+                    return Ok(());
+                }
+                set_up = true;
+                continue;
             }
             let left = c.video_state().file_left;
             let (a, b) = (left as u16, (left >> 16) as u16);
@@ -601,7 +724,11 @@ pub fn hnm_prefetch(m: &mut Machine, start: u16) -> Result<(), Bail> {
             let o = a | b;
             c.set_reg(AX, o);
             if o == 0 {
-                return video_end(&mut c);
+                if !video_end(&mut c)? {
+                    return Ok(());
+                }
+                set_up = true;
+                continue;
             }
             c.run(0xcb12, 1)?;
             let header_size_read = gfx::header_size_read(&mut c, 0xcb15)?;

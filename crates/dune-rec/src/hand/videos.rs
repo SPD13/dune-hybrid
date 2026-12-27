@@ -25,7 +25,7 @@ use pc::{
 };
 
 /// `loc_00e66`: `loc_0ad5e`, then [`play_video_lowering_head`] with AX 0Ch.
-pub fn play_comm_device_video(m: &mut Machine, start: u16) -> Result<(), Bail> {
+pub fn play_game_over_video(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x0e66)?;
     let mut c = Ctx::new(m);
     c.run(0x0e66, 1)?;
@@ -71,7 +71,6 @@ pub fn redraw_flight_room(m: &mut Machine, start: u16) -> Result<(), Bail> {
 /// `loc_0ae04`; then `loc_0c9e8` until it gives ZF, with `loc_04937`
 /// after each other (ending too when that gives NZ); on into
 /// `loc_0c07c`.
-#[allow(dead_code)]
 pub fn play_night_video(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x491c)?;
     let mut c = Ctx::new(m);
@@ -120,7 +119,6 @@ pub fn draw_flight_room(m: &mut Machine, start: u16) -> Result<(), Bail> {
 
 /// `loc_01566`: with [227Dh] up by one meanwhile, `loc_0e353` with BP
 /// 1556h and AX 10h until [46D7h], counted down each time, reaches 0.
-#[allow(dead_code)]
 pub fn cinematic_fade_loop(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x1566)?;
     let mut c = Ctx::new(m);
@@ -130,7 +128,7 @@ pub fn cinematic_fade_loop(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_byte(g::CINEMATIC, v as u8);
     loop {
         c.run(0x156a, 3)?;
-        frame::draw_then_wait(&mut c, 0x1556, 0x10, 0x1573)?;
+        frame::draw_then_wait(&mut c, entry::FADE_FRAME, 0x10, 0x1573)?;
         let n = c.byte(g::FRAME_TASKS_ACTIVE);
         let last = n == 1;
         c.run(0x1573, if last { 4 } else { 2 })?;
@@ -243,11 +241,12 @@ pub fn draw_video_sprite_and_wait(m: &mut Machine, start: u16) -> Result<(), Bai
     let at = bp.wrapping_shl(2);
     let ox = c.word(at.wrapping_add(0x2796));
     let oy = c.word(at.wrapping_add(0x2798));
-    c.run(0xc8c1, 8 + (dx < ox) as u32 + 2 + (bx < oy) as u32 + 3)?;
+    c.run(0xc8c1, 3)?;
     c.push(bx);
     c.push(dx);
     let t0 = c.timer();
     c.push(t0);
+    c.run(0xc8c7, 5 + (dx < ox) as u32 + 2 + (bx < oy) as u32 + 3)?;
     c.set_reg(SI, at);
     c.set_reg(DX, dx.saturating_sub(ox));
     let mut y = pure::sub(W, bx, oy);
@@ -268,8 +267,10 @@ pub fn draw_video_sprite_and_wait(m: &mut Machine, start: u16) -> Result<(), Bai
     let t0 = c.pop();
     c.set_reg(BX, t0);
     loop {
-        c.run(0xc8ed, 4)?;
+        c.run(0xc8ed, 1)?;
         let t = c.timer();
+        c.set_reg(AX, t);
+        c.run(0xc8f0, 3)?;
         // Until [0DBE6h] ticks have passed.
         let d = t.wrapping_sub(t0);
         c.set_reg(AX, d);
@@ -506,12 +507,12 @@ fn ship_spice_to_emperor_frame(m: &mut Machine, start: u16) -> Result<(), Bail> 
     c.run(0x25ec, 1)?;
     c.call(entry::UPDATE_SCREEN_PALETTE, 0x25ef)?;
     c.run(0x25ef, 3)?;
-    screen::transition_drawn(&mut c, 0x2555, 8, 0x25f7)?;
+    screen::transition_drawn(&mut c, entry::SHIPMENT_PICTURE, 8, 0x25f7)?;
     c.run(0x25f7, 2)?;
     waits::wait_or_input(&mut c, 0x64, 0x25fd)?;
     c.run(0x25fd, 4)?;
     c.set_reg(CX, 0x18);
-    screen::transition_drawn(&mut c, 0x0a44, 6, 0x2608)?;
+    screen::transition_drawn(&mut c, entry::DRAW_SHIP_AMONG_STARS, 6, 0x2608)?;
     c.run(0x2608, 1)?;
     c.set_reg(CX, 0x18);
     let mut cx = 0x18u16;
@@ -589,7 +590,7 @@ fn ship_spice_to_emperor_frame(m: &mut Machine, start: u16) -> Result<(), Bail> 
         cx = pure::inc(W, cx);
         c.push(cx);
         c.set_reg(CX, cx);
-        frame::draw_then_wait(&mut c, 0x0a44, 0x0c, 0x2671)?;
+        frame::draw_then_wait(&mut c, entry::DRAW_SHIP_AMONG_STARS, 0x0c, 0x2671)?;
         c.run(0x2671, 3)?;
         cx = c.pop();
         c.set_reg(CX, cx);
@@ -603,12 +604,12 @@ fn ship_spice_to_emperor_frame(m: &mut Machine, start: u16) -> Result<(), Bail> 
     c.run(0x2682, 2)?;
     resources::open_resource(&mut c, 0x2c, 0x2688)?;
     c.run(0x2688, 3)?;
-    screen::transition_drawn(&mut c, 0x2555, 6, 0x2690)?;
+    screen::transition_drawn(&mut c, entry::SHIPMENT_PICTURE, 6, 0x2690)?;
     c.run(0x2690, 2)?;
     gfx::draw_on_front_buffer(&mut c, entry::ROOM_ARRIVE, 0x2696)?;
     c.run(0x2696, 4)?;
     c.update_conversation(|t| t.caller = 0);
-    screen::transition_drawn(&mut c, 0x26a6, 8, 0x26a3)?;
+    screen::transition_drawn(&mut c, entry::SHIPMENT_SCENE_OVER, 8, 0x26a3)?;
     c.run(0x26a3, 1)?;
     c.jump(entry::COMM_FADE_OUT_GLOW)
 }

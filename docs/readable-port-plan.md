@@ -1456,8 +1456,8 @@ in the output).
 Other names found in the listing: [227Dh] `CINEMATIC`
 (was `MAP_VIEW_FLAG`: counted up while the intro, the end video and two
 scenes play full screen), [FBh] `MAP_INTERFACE`, [C6h] `BOOK`, [EAh]
-`EVENT_KIND`, [46D9h] `COMM_CALLER` (the character waiting to call on
-the communicator, 80h while the call is on). DCE4h-DCFFh and
+`EVENT_KIND`, [46D9h] `GAME_ENDING` (how the game has ended, 80h once
+shown; long read here as a caller on the communicator). DCE4h-DCFFh and
 4710h-476Fh are mixes.
 
 The six records of 11h bytes at 10D8h, once taken for troops, are the
@@ -2235,7 +2235,7 @@ instruction count on; diff a plain run with a `--rec on` one),
   second. `tools/lift/audit_calls.py` checks every call and tail jump of
   the ports against the listing, the XREF picking between shared names;
   it finds nothing else.
-- Run `g` of `validate.sh` calls `play_comm_device_video` (0E66h) and
+- Run `g` of `validate.sh` calls `play_game_over_video` (0E66h) and
   `play_wormsuit_video` (0E77h) once each, 20 s a call, `REC_BUDGET`
   raised: both equal (with interpreted parts). Never checked: 9. With
   `REC_SAMPLES` 20000 (and `REC_FROM` 68 on the save), runs `a`, `b`,
@@ -2343,7 +2343,7 @@ the records' layouts) and the ports. What came out of it:
 - The 0Ah-byte boxes are a rect, an outline colour and a fill colour
   (byte 9): `CAPTION_FRAME` 1668h, `PLACE_PANEL` 18E9h,
   `PLACE_PICTURE_BOX` 18F3h, `SKILLS_BOX` 1936h, `EQUIPMENT_BARS_BOX` 1940h,
-  `COMM_FRAME` 2254h.
+  `ENDING_FRAME` 2254h.
 - 13C4h is a word table of the rooms' lists (5 bytes an entry: the
   label's phrase and four button codes, bit 80h of a code = off): the
   phase handlers that clear bit 80h of [122Eh], [1245h], [1259h] turn

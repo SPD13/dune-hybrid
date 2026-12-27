@@ -86,7 +86,7 @@ pub fn run_player(mut w: World, steps: u32, frames: u32, script: &[super::native
         // The game's end due ([46D9h], `loc_00d8e` from the main loop):
         // its screen (the sentence BAh + it, the time 16C5h, nothing given
         // back); the simulation stops there.
-        if let Some(why) = ending(w.byte(super::globals::COMM_CALLER)) {
+        if let Some(why) = ending(w.byte(super::globals::GAME_ENDING)) {
             return Run { world: w, steps: done + 1, stopped: Some(why), told };
         }
         for _ in 0..frames {
@@ -108,6 +108,7 @@ pub fn ending(k: u8) -> Option<&'static str> {
         0 => return None,
         k if k & 0x80 != 0 => return None,
         2 => "the end: lost in the desert",
+        3 => "the end: the Water of Life drunk too early",
         4 => "the end: caught at a place of the Harkonnens",
         6 => "the end: the player's place fell",
         7 => "the end: the Emperor's call",

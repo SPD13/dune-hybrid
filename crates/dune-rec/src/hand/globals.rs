@@ -491,10 +491,12 @@ pub const SKY_CLIP_RECT: u16 = 0x1efe;
 pub const CINEMATIC: u16 = 0x227d;
 /// Set by `set_sky_palette`.
 pub const SKY_PALETTE_SET: u16 = 0x46df;
-/// The character waiting to call on the communicator (2, 3, 4, 6, 7 as
-/// events set it), 80h while its call is on (`loc_00d8e` takes it at
-/// 0DD5h), 0 for none.
-pub const COMM_CALLER: u16 = 0x46d9;
+/// How the game has ended, 0 while it goes on: 2 lost in the desert, 3
+/// dead of the Water of Life, 4 caught at a place of the Harkonnens, 6 the
+/// player's place fallen, 7 the Emperor's answer to an unpaid demand. The
+/// main loop shows it (`show_game_over`, 0D8Eh), 80h from then on; loading
+/// a game clears it (0E49h).
+pub const GAME_ENDING: u16 = 0x46d9;
 /// What the hour's update (`loc_01b5e`) has to redraw when it ends, in
 /// a location: 1..7Fh the room (1BB8h; set when a troop arrives there,
 /// 1C12h, or the player moves, 2009h, 83F7h), 80h the whole screen
@@ -1170,12 +1172,12 @@ pub const PICTURE_BOX_WIDTH: u16 = 0x2240;
 pub const MAP_BOX: u16 = 0x2244;
 /// [2246h]: [`MAP_BOX`]'s y.
 pub const MAP_BOX_Y: u16 = 0x2246;
-/// [2254h]: the communication device's frame, a 0Ah-byte box (rect, colours; `fill_and_outline`); the caller's head is drawn at its x + 1, y + 1.
-pub const COMM_FRAME: u16 = 0x2254;
-/// [2256h]: [`COMM_FRAME`]'s y0.
-pub const COMM_FRAME_Y0: u16 = 0x2256;
-/// [225Dh]: the comm device's callers' table (it starts at [`COMM_FRAME`]'s byte 9): a byte per caller, its head (negative: none; `start_comm_call` `xlat`). `comm_draw_caller` also reads word [225Dh + 2 * caller] as a position.
-pub const COMM_CALLER_FACES: u16 = 0x225d;
+/// [2254h]: the frame of the game-over screen, a 0Ah-byte box (rect, colours; `fill_and_outline`); the speaker's head is drawn at its x + 1, y + 1.
+pub const ENDING_FRAME: u16 = 0x2254;
+/// [2256h]: [`ENDING_FRAME`]'s y0.
+pub const ENDING_FRAME_Y0: u16 = 0x2256;
+/// [225Dh]: the endings' speakers (the table starts at [`ENDING_FRAME`]'s byte 9): a byte per ending, the head that tells it (negative: none; `show_game_over` `xlat`). `comm_draw_caller` also reads word [225Dh + 2 * caller] as a position.
+pub const ENDING_FACES: u16 = 0x225d;
 /// [226Dh]: word 8 of the book's text box 2265h (x, y, width, height, then this; 0Ah). `sub_9468` sets it to 0Ah when a dialogue text is set up.
 pub const BOOK_BOX_WORD_8: u16 = 0x226d;
 /// [227Eh]: a routine run once after a dialogue entry's voice starts (taken, F66h left; 2CCFh for talker 5; dialogue.rs `ENTRY_HOOK`).
@@ -1286,7 +1288,7 @@ pub const PLACE_VIEW_STRENGTH: u16 = 0x4722;
 pub const MAP_HEADER_REGION: u16 = 0x4724;
 /// [4725h]: the colour the map header was last drawn in (CL: FEh normal, F5h near the box's bottom); redrawn only on a change (57B7h).
 pub const MAP_HEADER_COLOUR: u16 = 0x4725;
-/// [4726h]: raised by 20h for a walk through the open desert (5031h), down by 20h at a map place with bits 30h (`map_place_watch`); when it runs out the communicator caller [46D9h] becomes 2. Cleared by `reset_desert_countdown`.
+/// [4726h]: raised by 20h for a walk through the open desert (5031h), down by 20h at a map place with bits 30h (`map_place_watch`); when it runs out the game ends ([`GAME_ENDING`] 2). Cleared by `reset_desert_countdown`.
 pub const DESERT_COUNTDOWN: u16 = 0x4726;
 /// [472Dh]: where the room's figures stand, x (+ 0Ch, 3A5Fh): the extra hotspot of a dialogue (CX 2Fh, `dialogue_hit`); 0 when the room is drawn (37B8h),
 pub const ROOM_FIGURES_X: u16 = 0x472d;
@@ -1398,6 +1400,9 @@ pub const STARTUP_DRIVE: u16 = 0xce76;
 pub const CURRENT_DRIVE: u16 = 0xce77;
 /// [CE78h]: the resource being opened (`open_resource_by_index_si_into_esdi`), read by `read_and_maybe_hsq`.
 pub const LOADING_RESOURCE: u16 = 0xce78;
+/// [CE81h]: the keys' states by scan code (to 59h): FFh while down
+/// (`keyboard_callback`).
+pub const KEYS: u16 = 0xce81;
 /// [CE9Dh]: the Enter key's state (the keyboard table at CE81h by scan code, 1Ch): non-zero while down; acts as a mouse button.
 pub const KEY_ENTER: u16 = 0xce9d;
 /// [CE9Eh]: the Ctrl key's state (CE81h + scan code 1Dh): FFh while held (Ctrl-V; `KEYS_GLIDE` in cursor.rs).

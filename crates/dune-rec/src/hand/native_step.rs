@@ -122,7 +122,7 @@ fn demand(w: &mut World) -> Option<()> {
             return Some(());
         }
         if since >= 4 {
-            w.set_byte(g::COMM_CALLER, 7);
+            w.set_byte(g::GAME_ENDING, 7);
             return Some(());
         }
         let bl = (since as u8) << 2;
@@ -134,14 +134,14 @@ fn demand(w: &mut World) -> Option<()> {
             return nm("a reminder past the table");
         };
         if v == 0 {
-            w.set_byte(g::COMM_CALLER, 7);
+            w.set_byte(g::GAME_ENDING, 7);
             return Some(());
         }
         add_message(w, (v as u16) << 8 | 0x0b);
         return Some(());
     }
     if w.byte(0x11bb) != 0 {
-        w.set_byte(g::COMM_CALLER, 7);
+        w.set_byte(g::GAME_ENDING, 7);
         return Some(());
     }
     if since != 0 {
@@ -610,8 +610,8 @@ pub fn revisit_harkonnen_place(w: &mut World) -> Option<()> {
         return Some(());
     }
     super::native_travel::enter_location_check(w, w.word(g::PLACE))?;
-    if w.byte(g::COMM_CALLER) != 0 {
-        w.set_byte(g::COMM_CALLER, 6);
+    if w.byte(g::GAME_ENDING) != 0 {
+        w.set_byte(g::GAME_ENDING, 6);
     }
     Some(())
 }

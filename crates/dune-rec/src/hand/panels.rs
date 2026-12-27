@@ -958,9 +958,10 @@ pub(super) fn transition_front_buffer(c: &mut Ctx, transition: u8, ret: u16) -> 
 pub fn schedule_head_zoom(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0xc85b)?;
     let mut c = Ctx::new(m);
-    c.run(start, 4)?;
+    c.run(start, 1)?;
     let now = c.timer();
     c.set_reg(AX, now);
+    c.run(0xc85e, 3)?;
     c.set_word(g::HEAD_ZOOM_START, now);
     c.set_word(g::TIME_BETWEEN_FACE_ZOOMS, 0x1770);
     c.ret()

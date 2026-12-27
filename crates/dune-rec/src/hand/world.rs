@@ -171,7 +171,7 @@ pub const EXTRAS: [(u16, u16); 25] = [
     (g::TALK_MODE, 1),
     (g::CHARACTER_14_TROOP, 0x17),
     (0x46dd, 1),
-    (g::COMM_CALLER, 1),
+    (g::GAME_ENDING, 1),
     (g::MOVE_TRAIL_PATTERN, 1),
     (g::LATITUDE_TABLE, 0x318),
     (0xdcfe, 2),
@@ -427,6 +427,9 @@ pub struct NativeChecks {
     /// The worlds the rules made, waiting for the original's to compare
     /// (a stack: a checked piece may call another).
     pub pending: Vec<Option<(&'static str, World)>>,
+    /// For each of these, the display's own draws of the third generator
+    /// meanwhile, as their bounds ([`display_draw`]).
+    pub display_draws: Vec<Vec<u16>>,
     /// Deferrable pieces' worlds waiting for their next entry.
     pub deferred: Vec<(&'static str, World)>,
     /// The native simulation's state (`NATIVE_SIM`).
@@ -502,6 +505,8 @@ fn deferred_compare(m: &mut Machine, piece: &'static str) {
     let got = World::from_machine(m);
     want.save.story[0..2].copy_from_slice(&got.save.story[0..2]);
     (want.rand_seed, want.rand_masked_seed, want.rand_below_seed) = (got.rand_seed, got.rand_masked_seed, got.rand_below_seed);
+    // The hovered item's blink goes on meanwhile.
+    want.set_byte(g::BLINK_PHASE, got.byte(g::BLINK_PHASE));
     count(m, piece, 0);
     let d = want.differences(&got, 8);
     if d.is_empty() {
@@ -566,7 +571,9 @@ pub fn before(m: &mut Machine, piece: &'static str, rules: impl FnOnce(&mut Worl
             None => n.push(((piece, why), 1)),
         }
     }
-    super::native::native(m).native_checks.pending.push(ran.then_some((piece, w)));
+    let checks = &mut super::native::native(m).native_checks;
+    checks.pending.push(ran.then_some((piece, w)));
+    checks.display_draws.push(Vec::new());
     if !ran {
         count(m, piece, 2);
     }
@@ -575,9 +582,17 @@ pub fn before(m: &mut Machine, piece: &'static str, rules: impl FnOnce(&mut Worl
 /// After the original's `piece` returned (`done`: whole, not given up
 /// to the interpreter): its world compared with the rules'.
 pub fn after(m: &mut Machine, done: bool) {
-    let Some(Some((piece, want))) = super::native::native(m).native_checks.pending.pop() else {
+    let checks = &mut super::native::native(m).native_checks;
+    let drawn = checks.display_draws.pop().unwrap_or_default();
+    if let Some(outer) = checks.display_draws.last_mut() {
+        outer.extend_from_slice(&drawn);
+    }
+    let Some(Some((piece, mut want))) = checks.pending.pop() else {
         return;
     };
+    for max in drawn {
+        want.rand_below(max);
+    }
     if !done {
         if deferrable(piece) {
             super::native::native(m).native_checks.deferred.push((piece, want));
@@ -587,7 +602,6 @@ pub fn after(m: &mut Machine, done: bool) {
         return;
     }
     let got = World::from_machine(m);
-    let mut want = want;
     if scene_draws(piece) {
         want.save.story[0..2].copy_from_slice(&got.save.story[0..2]);
         (want.rand_seed, want.rand_masked_seed, want.rand_below_seed) = (got.rand_seed, got.rand_masked_seed, got.rand_below_seed);
@@ -598,6 +612,17 @@ pub fn after(m: &mut Machine, done: bool) {
         count(m, piece, 1);
     } else if std::env::var("NATIVE_TRACE").is_ok() || super::native::native(m).native_checks.pieces.iter().find(|p| p.0 == piece).is_some_and(|p| p.1 - p.2 <= 3) {
         eprintln!("native {piece} at time {:04x}: the rules' world vs the original's: {}", got.time(), d.join("; "));
+    }
+}
+
+/// The display drew a random number up to `max` from the third generator
+/// (an animated picture put on the map starts at a frame of its own): the
+/// rules leave the display out, so the check draws it for them.
+pub fn display_draw(m: &mut Machine, max: u16) {
+    if checking() {
+        if let Some(d) = super::native::native(m).native_checks.display_draws.last_mut() {
+            d.push(max);
+        }
     }
 }
 

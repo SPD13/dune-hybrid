@@ -22,7 +22,7 @@ const SLOT: u16 = 2;
 
 /// `loc_06603`'s walk of the place `p`'s chain: `f` for each troop (with
 /// whether it is yours: byte 3 below 80h), the next read after it.
-fn each_troop(w: &mut World, p: u16, mut f: impl FnMut(&mut World, u16, bool) -> Option<()>) -> Option<()> {
+pub(super) fn each_troop(w: &mut World, p: u16, mut f: impl FnMut(&mut World, u16, bool) -> Option<()>) -> Option<()> {
     let mut n = w.byte(p + place::FIRST_TROOP);
     let mut k = 0;
     while n != 0 {
@@ -260,7 +260,7 @@ pub fn abandon(w: &mut World, p: u16) -> Option<()> {
     let f = w.byte(p + place::FLAGS);
     w.set_byte(p + place::FLAGS, f & 0xfd);
     if p == w.word(g::PLACE) {
-        w.set_byte(g::COMM_CALLER, 6);
+        w.set_byte(g::GAME_ENDING, 6);
         return Some(());
     }
     let kind = w.byte(p + place::KIND);

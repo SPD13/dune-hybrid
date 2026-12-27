@@ -88,7 +88,7 @@ pub fn hnm_read_bytes(m: &mut Machine, start: u16) -> Result<(), Bail> {
         c.set_sreg(DS, ds);
         c.cmp(W, got, wanted); // the flags of the next seek's INT
     };
-    c.run(0xcde0, 11)?;
+    c.run(0xcde0, 9)?;
     let ds = c.pop();
     c.set_sreg(DS, ds);
     // The bytes left (32 bits) go down, the file offset up, and the two
@@ -99,9 +99,11 @@ pub fn hnm_read_bytes(m: &mut Machine, start: u16) -> Result<(), Bail> {
     });
     let v = c.video_state().fill[0].wrapping_add(read);
     c.update_video_state(|t| t.fill[0] = v);
+    // `buffered` is the timer's handler's too: right after its `add`.
     let v = c.video_state().buffered;
     let v = c.add(W, v, read);
     c.update_video_state(|t| t.buffered = v);
+    c.run(0xcdff, 2)?;
     c.ret_cf(false)
 }
 
@@ -115,9 +117,10 @@ pub(super) fn video_bytes_read(c: &mut Ctx, count: u16, ret: u16) -> Result<bool
 pub fn hnm_reset_frame_tick(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0xca59)?;
     let mut c = Ctx::new(m);
-    c.run(start, 3)?;
+    c.run(start, 1)?;
     let t = c.timer();
     c.set_reg(AX, t);
+    c.run(0xca5c, 2)?;
     c.update_video_state(|v| v.frame_tick = t);
     c.ret()
 }
@@ -247,24 +250,29 @@ pub fn hnm_advance_chunk(m: &mut Machine, start: u16) -> Result<(), Bail> {
 pub fn hnm_ring_has_room(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0xcc2b)?;
     let mut c = Ctx::new(m);
+    // The timer's handler takes chunks out of the ring (`next_chunk`,
+    // `buffered`) while the game reads ahead: each is read right after a
+    // stretch that ends with its instruction (see `ticks.rs`).
+    c.run(start, 2)?;
     let (w, r, cx) = (c.video_state().fill[0], c.video_state().next_chunk[0], c.reg(CX));
-    let below = w < r;
-    if below {
+    c.set_reg(AX, w);
+    c.set_reg(BX, r);
+    if w < r {
         let need = w.wrapping_add(cx).wrapping_add(0x12);
+        c.run(0xcc32, 6 + (r < need) as u32)?; // cmp, jnb, add, add, cmp, jb, [ret]
+        c.set_reg(AX, need);
         if r < need {
-            c.run(start, 9)?;
-            c.set_reg(AX, w);
-            c.set_reg(BX, r);
-            c.set_reg(AX, need);
             c.set_flag(ZF, r == need);
             return c.ret_cf(r < need);
         }
+        c.run(0xcc3f, 1)?;
+    } else {
+        c.run(0xcc32, 2 + 1)?;
     }
     let read = c.video_state().buffered;
+    c.set_reg(AX, read);
     let (_, carry) = read.wrapping_add(0x0a).overflowing_add(cx);
-    c.run(start, 4 + if below { 4 } else { 0 } + 4 + if carry { 1 } else { 2 })?;
-    c.set_reg(AX, w);
-    c.set_reg(BX, r);
+    c.run(0xcc42, 3 + if carry { 1 } else { 2 })?;
     let a = c.add(W, read.wrapping_add(0x0a), cx); // a carry ends it
     c.set_reg(AX, a);
     if !carry {

@@ -527,10 +527,12 @@ pub fn shuffle_music_playlist(m: &mut Machine, start: u16) -> Result<(), Bail> {
     loop {
         c.run(0xacc5, 2)?;
         math::random_upto(&mut c, 8, 0xaccb)?;
-        c.run(0xaccb, 5)?;
+        c.run(0xaccb, 2)?;
         let a = c.reg(AX);
         c.set_reg(SI, a);
         let t = c.timer();
+        c.set_reg(AX, t);
+        c.run(0xacd0, 3)?;
         let cx = c.reg(CX);
         let t = pure::xor(W, t, cx);
         c.set_reg(AX, t);
@@ -566,9 +568,10 @@ pub fn wait_voice_done(m: &mut Machine, start: u16) -> Result<(), Bail> {
         c.run(0xabac, 2)?;
         return c.ret();
     }
-    c.run(0xabac, 4)?;
+    c.run(0xabac, 2)?;
     let t0 = c.timer();
     c.set_reg(BX, t0);
+    c.run(0xabb2, 2)?;
     loop {
         let bx = c.reg(BX);
         c.push(bx);
@@ -582,13 +585,14 @@ pub fn wait_voice_done(m: &mut Machine, start: u16) -> Result<(), Bail> {
             c.set_byte(g::VOC_PCM_PLAYING, 0);
             return c.ret();
         }
-        let sp = c.reg(pc::cpu::SP);
-        let bx = c.word_in(SS, sp);
-        let t = c.timer();
-        let left = t.wrapping_sub(bx) < 0x3e8;
-        c.run(0xabb9, 6 + if left { 2 } else { 2 })?;
+        c.run(0xabb9, 3)?;
         let bx = c.pop();
         c.set_reg(BX, bx);
+        let t = c.timer();
+        c.set_reg(AX, t);
+        // sub, cmp, jb; then the loop's push and call, or mov and ret
+        let left = t.wrapping_sub(bx) < 0x3e8;
+        c.run(0xabbf, 3 + 2)?;
         let d = pure::sub(W, t, bx);
         c.set_reg(AX, d);
         c.cmp(W, d, 0x3e8);
@@ -863,7 +867,7 @@ fn music_walk(c: &mut Ctx, write: bool) -> u32 {
         return fin(c, n + 2, ax, dx, bx);
     }
     ax = 0x0d;
-    for (addr, kind) in [(g::COMM_CALLER, 0), (0xdd03, 0), (g::MAP_INTERFACE, 1), (g::BOOK, 0), (g::EVENT_KIND, 2)] {
+    for (addr, kind) in [(g::GAME_ENDING, 0), (0xdd03, 0), (g::MAP_INTERFACE, 1), (g::BOOK, 0), (g::EVENT_KIND, 2)] {
         let v = c.byte(addr);
         c.cmp(B, v as u16, 0);
         n += 3;
@@ -875,7 +879,7 @@ fn music_walk(c: &mut Ctx, write: bool) -> u32 {
         if stop {
             return fin(c, n, ax, dx, bx);
         }
-        ax = if addr == g::COMM_CALLER { 1 } else { c.inc(W, ax) };
+        ax = if addr == g::GAME_ENDING { 1 } else { c.inc(W, ax) };
     }
     n += 5;
     dx = c.player().x;
@@ -1355,9 +1359,10 @@ fn next_phrase_a789(c: &mut Ctx) -> Result<(), Bail> {
     c.set_byte(g::VOC_PCM_PLAYING, 1);
     c.set_reg(SI, 0x3811);
     c.interp(0xa770, 0xa774)?;
-    c.run(0xa774, 4)?;
+    c.run(0xa774, 1)?;
     let t = c.timer();
     c.set_reg(AX, t);
+    c.run(0xa777, 3)?;
     c.set_word(g::LIPSYNC_TIME, t);
     c.set_word(g::LIPSYNC_TIME_LOW, 0x8000);
     if !sound::next_lipsync(c, 0xa783)? {

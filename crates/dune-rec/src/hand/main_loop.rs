@@ -38,14 +38,14 @@ pub fn start(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.run(0x0006, 1)?;
     c.call(entry::INITIALIZE_SYSTEM, 0x0009)?;
     c.run(0x0009, 1)?;
-    c.call(0x00b0, 0x000c)?;
+    c.call(entry::START_GAME_DATA, 0x000c)?;
     c.run(0x000c, 2)?;
     // STI; its one-instruction hold is over: the next instruction is
     // already in the `run` above.
     c.set_flag(IF, true);
     c.call(entry::PLAY_INTRO, 0x0010)?;
     c.run(0x0010, 1)?;
-    c.call(0x0309, 0x0013)?;
+    c.call(entry::PLAY_CREDITS_VIDEO, 0x0013)?;
     c.run(0x0013, 1)?;
     c.call(entry::PLAY_INTRO2, 0x0016)?;
     c.run(0x0016, 1)?;
@@ -215,9 +215,10 @@ fn intro_end(c: &mut Ctx) -> Result<(), Bail> {
 pub fn game_loop(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0xd815)?;
     let mut c = Ctx::new(m);
-    c.run(0xd815, 3)?;
+    c.run(0xd815, 1)?;
     let t = c.timer();
     c.set_reg(AX, t);
+    c.run(0xd818, 2)?;
     c.set_word(g::FRAME_TASKS_LAST_TICK, t);
     c.set_byte(g::GLIDE_STEPS, 0);
     main_loop(&mut c)
@@ -260,21 +261,21 @@ fn main_pass(c: &mut Ctx) -> Result<(), Bail> {
             c.call(entry::HANDLE_CTRL_V_ONCE, 0xd831)?;
         }
     }
-    let caller = c.byte(g::COMM_CALLER);
-    c.run(0xd831, 2 + if caller == 0 { 1 } else { 0 })?;
-    c.cmp(B, caller as u16, 0);
-    if caller == 0 {
+    let ending = c.byte(g::GAME_ENDING);
+    c.run(0xd831, 2 + if ending == 0 { 1 } else { 0 })?;
+    c.cmp(B, ending as u16, 0);
+    if ending == 0 {
         c.call(entry::BLINK_GAUGES, 0xd83b)?;
         c.run(0xd83b, 1)?;
         c.call(entry::TIME_STEP, 0xd83e)?;
     }
     c.run(0xd83e, 1)?;
     c.call(entry::PROCESS_FRAME_TASKS, 0xd841)?;
-    let caller = c.byte(g::COMM_CALLER);
-    c.run(0xd841, 2 + (caller != 0) as u32)?;
-    c.cmp(B, caller as u16, 0);
-    if caller != 0 {
-        c.call(entry::START_COMM_CALL, 0xd84b)?;
+    let ending = c.byte(g::GAME_ENDING);
+    c.run(0xd841, 2 + (ending != 0) as u32)?;
+    c.cmp(B, ending as u16, 0);
+    if ending != 0 {
+        c.call(entry::SHOW_GAME_OVER, 0xd84b)?;
     }
     c.run(0xd84b, 1)?;
     c.call(entry::RAND, 0xd84e)?;
@@ -336,9 +337,10 @@ fn main_pass(c: &mut Ctx) -> Result<(), Bail> {
 /// handler table SI (+2, +6, +0Ah) or the element's own (+0Ch).
 fn dispatch(c: &mut Ctx, ax: u16, si: u16, di: u16, cx: u16) -> Result<(), Bail> {
     let kb = c.sequence().playing;
-    c.run(0xd893, 4)?;
+    c.run(0xd893, 1)?;
     let t = c.timer();
     c.set_reg(BP, t);
+    c.run(0xd897, 3)?;
     c.set_word(g::LAST_ACTION_TIME, t);
     c.cmp(B, kb as u16, 0);
     if kb != 0 {
@@ -396,10 +398,11 @@ fn dispatch(c: &mut Ctx, ax: u16, si: u16, di: u16, cx: u16) -> Result<(), Bail>
             c.run(0xd8d7, 1)?;
             return Ok(());
         }
+        c.run(0xd8da, 1)?;
         let t = c.timer();
-        let t0 = c.word(g::PRESS_TIME);
-        c.run(0xd8da, 5)?;
         c.set_reg(AX, t);
+        let t0 = c.word(g::PRESS_TIME);
+        c.run(0xd8dd, 4)?;
         let d = c.sub(W, t, t0);
         c.set_reg(AX, d);
         c.cmp(W, d, 0x32);
@@ -498,9 +501,10 @@ fn release_at_d92b(c: &mut Ctx) -> Result<(), Bail> {
 /// D935h: [0DC5Eh] the time, the element DI's handler (+0Ch) with AL
 /// [0DC35h], then back to the top.
 fn press_at_d935(c: &mut Ctx) -> Result<(), Bail> {
-    c.run(0xd935, 4)?;
+    c.run(0xd935, 1)?;
     let t = c.timer();
     c.set_reg(AX, t);
+    c.run(0xd938, 3)?;
     c.set_word(g::PRESS_TIME, t);
     let a = c.mouse_state().buttons_seen;
     c.set_reg8(r8::AL, a);

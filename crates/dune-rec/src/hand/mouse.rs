@@ -433,3 +433,16 @@ fn image_near(l: u16, t: u16, r: u16, b: u16, dx: u16, bx: u16) -> (u32, u16, Op
     }
     (n + 2, cursor::ARROW, Some(d))
 }
+
+/// `loc_0dbe3`: [`draw_mouse`] if the cursor was drawn above 98h (over the
+/// view, not the panel).
+pub fn draw_mouse_in_view(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0xdbe3)?;
+    let mut c = Ctx::new(m);
+    let y = c.mouse_state().cursor[1];
+    let over = y < 0x98;
+    c.run(start, if over { 3 } else { 4 })?;
+    c.set_reg(AX, y);
+    c.cmp(W, y, 0x98);
+    if over { show(&mut c) } else { c.ret() }
+}

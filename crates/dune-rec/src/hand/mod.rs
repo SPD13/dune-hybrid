@@ -27,7 +27,9 @@ use pc::{
     rec::{Bail, Routine},
 };
 
+mod ending;
 pub mod entry;
+mod attack;
 mod audio;
 pub mod clock;
 pub mod native;
@@ -91,6 +93,7 @@ pub mod native_player;
 pub mod native_travel;
 pub mod flags_read;
 mod cursor;
+mod comm;
 mod dialogue;
 mod dos;
 mod game;
@@ -108,6 +111,7 @@ mod irq;
 mod intro;
 mod map;
 mod mouse;
+mod orders;
 mod panels;
 mod phases;
 mod pure;
@@ -116,6 +120,7 @@ mod math;
 mod records;
 mod resources;
 mod saves;
+mod scene_steps;
 mod scenes;
 mod screen;
 mod screens;
@@ -509,9 +514,13 @@ pub static ROUTINES: &[(u16, Routine, &str)] = &[
     (0xe85c, waits::measure_pit_speed, "loc_0e85c"),
     (0x72a2, troops::tally_job4_troop, "loc_072a2"),
     (0x2566, videos::ship_spice_to_emperor, "loc_02566"),
-    // Unverified (no run reaches them; the harness's calls quit the game):
-    // (0x1566, videos::cinematic_fade_loop, "loc_01566"),
-    // (0x491c, videos::play_night_video, "loc_0491c"),
+    (0x491c, videos::play_night_video, "loc_0491c"),
+    (0x4afd, gfx::show_flight_frame, "loc_04afd"),
+    (0x4fb0, story::flight_arrives, "loc_04fb0"),
+    (0x4fc3, story::land, "loc_04fc3"),
+    (0x16fc, ending::won, "loc_016fc"),
+    (0xdbe3, mouse::draw_mouse_in_view, "loc_0dbe3"),
+    (0xefe7, irq::keyboard_callback, "loc_0efe7"),
     (0xb236, scenes::load_chapter_video, "load_chapter_video"),
     (0xbdfa, scenes::ui_stats_draw_ingame_day_and_charisma, "ui_stats_draw_ingame_day_and_charisma"),
     (0xbe57, scenes::animate_result_bars, "animate_result_bars"),
@@ -598,7 +607,7 @@ pub static ROUTINES: &[(u16, Routine, &str)] = &[
     (0x100b, story::on_phase_01, "loc_0100b"),
     (0x101b, story::set_0fe8_to_9, "loc_0101b"),
     (0x1bb2, story::clear_redraw, "loc_01bb2"),
-    (0x215f, story::set_46d9_to_7, "loc_0215f"),
+    (0x215f, story::end_by_the_emperor, "loc_0215f"),
     (0x4ab8, story::set_flying, "loc_04ab8"),
     (0x4ac4, story::release_travel, "loc_04ac4"),
     (0x4aca, story::hold_travel, "loc_04aca"),
@@ -1310,7 +1319,7 @@ pub static ROUTINES: &[(u16, Routine, &str)] = &[
     (0x0981, tails::set_place_and_draw_room, "loc_00981"),
     (0x4913, tails::load_night_video_first_frame, "loc_04913"),
     // Video scenes (checked with REC_BUDGET raised).
-    (0x0e66, videos::play_comm_device_video, "loc_00e66"),
+    (0x0e66, videos::play_game_over_video, "loc_00e66"),
     (0x0e6c, videos::play_video_lowering_head, "loc_00e6c"),
     (0x0e77, videos::play_wormsuit_video, "loc_00e77"),
     (0x37f4, videos::draw_flight_room, "loc_037f4"),
@@ -1334,7 +1343,7 @@ pub static ROUTINES: &[(u16, Routine, &str)] = &[
     (0x6a89, tails::change_shown_troop_job, "loc_06a89"),
     (0x6a35, tails::set_shown_troop_job_keeping_bits, "loc_06a35"),
     (0x6a33, tails::set_shown_troop_job_3, "loc_06a33"),
-    (0x0d8e, tails::start_comm_call, "loc_00d8e"),
+    (0x0d8e, tails::show_game_over, "loc_00d8e"),
     (0x0f95, tails::advance_time_to, "loc_00f95"),
     (0x780a, tails::open_selection_orders_screen, "loc_0780a"),
     (0x2c92, tails::transition_to_talk_screen, "loc_02c92"),
@@ -1380,6 +1389,122 @@ pub static ROUTINES: &[(u16, Routine, &str)] = &[
     (0x3f27, story::room_move, "ui_click_move_room"),
     (0xbc0c, globe::draw_globe_cursor_at_dx_bx, "draw_globe_cursor_at_dx_bx"),
     (0x98af, dialogue::close_dialogue, "loc_098af"),
+    (0x7399, attack::stand_down, "loc_07399"),
+    (0x739e, attack::attack, "map_func"),
+    (0x7552, attack::strike_troop, "loc_07552"),
+    (0x13a0, scene_steps::speak_over_map, "loc_013a0"),
+    (0x13aa, scene_steps::speak_in_frame, "loc_013aa"),
+    (0x13db, scene_steps::redraw_room, "loc_013db"),
+    (0x13e4, scene_steps::speak, "loc_013e4"),
+    (0x140b, scene_steps::show_character, "loc_0140b"),
+    (0x1422, scene_steps::wait_for_night, "loc_01422"),
+    (0x1474, scene_steps::nothing, "loc_01474"),
+    (0x148d, ending::next_scene, "loc_0148d"),
+    (0x1498, ending::next_scene_drawn, "loc_01498"),
+    (0x14ac, ending::draw_first_picture, "loc_014ac"),
+    (0x14c9, ending::last_pictures, "loc_014c9"),
+    (0x1556, ending::fade_frame, "loc_01556"),
+    (0x1566, videos::cinematic_fade_loop, "loc_01566"),
+    (0x15b7, ending::credits_title, "loc_015b7"),
+    (0x15c9, ending::palace_portrait, "loc_015c9"),
+    (0x15d4, ending::palace_portrait, "loc_015d4"),
+    (0x15df, ending::palace_portrait, "loc_015df"),
+    (0x15ea, ending::palace_portrait, "loc_015ea"),
+    (0x1625, ending::palace_portrait, "loc_01625"),
+    (0x15f5, ending::place_portrait, "loc_015f5"),
+    (0x1603, ending::place_portrait, "loc_01603"),
+    (0x1617, ending::place_portrait, "loc_01617"),
+    (0x1630, ending::place_portrait, "loc_01630"),
+    (0x163e, ending::place_portrait, "loc_0163e"),
+    (0x164c, ending::place_portrait, "loc_0164c"),
+    (0x167c, ending::credits, "loc_0167c"),
+    (0x099d, ending::head_at_the_left, "loc_0099d"),
+    (0x1269, troops::add_armed_men, "loc_01269"),
+    (0x2d62, troops::list_armed_troop, "loc_02d62"),
+    (0x1ea1, troops::count_troop_below_8, "loc_01ea1"),
+    (0x1ea9, troops::warn_troop, "loc_01ea9"),
+    (0x1eb1, troops::troop_attacked, "loc_01eb1"),
+    (0x7d68, troops::close_equipment_panel, "loc_07d68"),
+    (0xa157, story::end_of_talk_action, "loc_0a157"),
+    (0x2419, story::smuggler_end_of_talk, "loc_02419"),
+    (0x2d2c, story::send_troops_to_the_palace, "loc_02d2c"),
+    (0x2ccf, story::water_of_life, "loc_02ccf"),
+    (0x2997, story::hang_up, "loc_02997"),
+    (0x2993, story::hang_up, "loc_02993"),
+    (0x095d, tails::intro_sky_with_head, "loc_0095d"),
+    (0x0960, tails::head_in_the_sky, "loc_00960"),
+    (0x0965, tails::head_2d, "loc_00965"),
+    (0x0eb9, tails::leave_palace_plan, "loc_00eb9"),
+    (0x0fa7, tails::redraw_room_and_gauges, "loc_00fa7"),
+    (0x0f13, tails::jessica_in_the_corner, "loc_00f13"),
+    (0x2555, tails::shipment_picture, "loc_02555"),
+    (0x26a6, tails::shipment_scene_over, "loc_026a6"),
+    (0x2cc7, tails::shimmer_task, "loc_02cc7"),
+    (0x0a44, intro::draw_ship_among_stars, "loc_00a44"),
+    (0x0309, intro::play_credits_video, "play_CREDITS_HNM"),
+    (0x00b0, intro::start_game_data, "initialize_resources"),
+    (0x283a, comm::list_messages, "loc_0283a"),
+    (0x283e, comm::list_messages, "loc_0283e"),
+    (0x290b, comm::play_message, "loc_0290b"),
+    (0x69b3, orders::open_orders, "loc_069b3"),
+    (0x6a45, orders::order_attack, "loc_06a45"),
+    (0x6a71, orders::order_spice, "loc_06a71"),
+    (0x6a83, orders::order_army, "loc_06a83"),
+    (0x6a87, orders::order_ecology, "loc_06a87"),
+    (0x7734, orders::order_weapons, "loc_07734"),
+    (0x776d, orders::order_machine, "loc_0776d"),
+    (0x7e97, orders::equipment_panel_click, "loc_07e97"),
+    (0x7eb8, orders::equipment_panel_click, "loc_07eb8"),
+    (0x872c, orders::troop_click, "loc_0872c"),
+    (0x8685, orders::show_troop_on_map, "loc_08685"),
+    (0x5fb0, orders::place_click, "loc_05fb0"),
+    (0x7d81, troops::equipment_changed, "loc_07d81"),
+    (0xd410, cursor::highlight_under_mouse, "loc_0d410"),
+    (0xd423, cursor::scroll_menu, "loc_0d423"),
+    (0xd429, cursor::scroll_menu, "loc_0d429"),
+    (0xc653, saves::move_particle, "loc_0c653"),
+    (0x0e49, saves::load_save_after_the_end, "loc_00e49"),
+    (0xf27c, files::write_file, "loc_0f27c"),
+    (0x06f3, tails::intro_open_video_lower, "loc_006f3"),
+    (0x0867, tails::just_return, "loc_00867"),
+    (0x5719, tails::just_return, "loc_05719"),
+    (0x1877, tails::leave_to_room, "loc_01877"),
+    (0x4aad, tails::toggle_flight_map, "loc_04aad"),
+    (0x571a, tails::draw_no_troops, "loc_0571a"),
+    (0xd01a, tails::load_second_phrases, "loc_0d01a"),
+    (0xd23f, tails::turn_time_panel, "loc_0d23f"),
+    (0x24a3, story::duncan_told, "loc_024a3"),
+    (0x2239, story::pick_creditor, "loc_02239"),
+    (0x42d1, map::open_travel_map, "loc_042d1"),
+    (0x42e9, map::open_travel_map, "loc_042e9"),
+    (0x0f48, tails::wait_for_evening, "loc_00f48"),
+    (0x2432, story::answer_refuse, "loc_02432"),
+    (0x4ffb, story::skip_to_destination, "loc_04ffb"),
+    (0x5a03, dialogue::see_troop_on_map, "loc_05a03"),
+    (0x7cbb, orders::open_equipment_panel, "loc_07cbb"),
+    (0x8064, orders::order_move, "loc_08064"),
+    (0x8214, orders::move_given, "loc_08214"),
+    (0x86fa, orders::next_troop, "loc_086fa"),
+    (0x937e, dialogue::talk_to_troop, "loc_0937e"),
+    (0x9472, dialogue::talk_goes_on, "loc_09472"),
+    (0x9533, dialogue::ask_to_leave, "loc_09533"),
+    (0x95e2, dialogue::ask_character_to_join, "loc_095e2"),
+    (0x92f2, dialogue::talk_to_one, "loc_092f2"),
+    (0x92f7, dialogue::talk_to_one, "loc_092f7"),
+    (0x92fc, dialogue::talk_to_one, "loc_092fc"),
+    (0x9301, dialogue::talk_to_one, "loc_09301"),
+    (0x930b, dialogue::talk_to_one, "loc_0930b"),
+    (0x9315, dialogue::talk_to_one, "loc_09315"),
+    (0x931a, dialogue::talk_to_one, "loc_0931a"),
+    (0x931f, dialogue::talk_to_one, "loc_0931f"),
+    (0x9306, dialogue::talk_to_one, "loc_09306"),
+    (0x9310, dialogue::talk_to_one, "loc_09310"),
+    (0x936f, dialogue::talk_to_one, "loc_0936f"),
+    (0x932e, dialogue::talk_to_harkonnen_captain, "loc_0932e"),
+    (0x9373, dialogue::talk_to_new_chief, "loc_09373"),
+    (0x9584, dialogue::threaten_captain, "loc_09584"),
+    (0x95c1, dialogue::ask_to_join, "loc_095c1"),
+    (0x9ed5, dialogue::talk_again, "loc_09ed5"),
 ];
 
 /// 8-bit register numbers (the CPU's encoding).

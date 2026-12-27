@@ -307,7 +307,7 @@ pub fn add_location_sum(m: &mut Machine, start: u16) -> Result<(), Bail> {
 }
 
 /// The bits of a location's byte 19h, one per byte (bit 7 first).
-const SPREAD_EQUIPMENT: u16 = 0x4705;
+pub(super) const SPREAD_EQUIPMENT: u16 = 0x4705;
 const SPREAD_EQUIPMENT_END: u16 = 0x470c;
 
 /// `loc_07efb`: bits 7 to 1 of the record SI's byte 19h, one per byte at
@@ -509,7 +509,7 @@ pub fn attack_clock_tick(m: &mut Machine, start: u16) -> Result<(), Bail> {
         return c.ret();
     }
     c.save(&[CX, SI]);
-    run_for_each_troop(&mut c, 0x1eb1, 0x1ee9)?;
+    run_for_each_troop(&mut c, entry::TROOP_ATTACKED, 0x1ee9)?;
     c.run(0x1ee9, 2)?;
     c.set_reg(AX, 0x709);
     c.call(entry::ADD_PENDING_EVENT, 0x1eef)?;
@@ -2836,7 +2836,7 @@ pub fn pick_attack_location(m: &mut Machine, start: u16) -> Result<(), Bail> {
         } else {
             c.run(0x1e60, 9)?;
             c.set_reg(DX, 0);
-            run_for_your_troops(&mut c, 0x1ea1, 0x1e7a)?;
+            run_for_your_troops(&mut c, entry::COUNT_TROOP_BELOW_8, 0x1e7a)?;
             let (count, best) = (c.reg(DX), c.reg(CX));
             let more = count > best;
             c.run(0x1e7a, if more { 4 } else { 2 })?;
@@ -2866,7 +2866,7 @@ pub fn pick_attack_location(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_word(g::ATTACK_TARGET, target);
     let n = c.situation().attacks_pending.wrapping_add(1);
     c.update_situation(|t| t.attacks_pending = n);
-    run_for_your_troops(&mut c, 0x1ea9, 0x1e9c)?;
+    run_for_your_troops(&mut c, entry::WARN_TROOP, 0x1e9c)?;
     c.run(0x1e9c, 2)?;
     c.set_reg8(r8::AL, 8);
     call_29f0_f(c.m, 0x71b2)
@@ -4105,7 +4105,7 @@ fn steps_8313(c: &mut Ctx) -> Result<(), Bail> {
     let shown = troop_particle_found(c, 0x832e)?;
     c.run(0x832e, 2)?;
     if shown {
-        return c.jump(0xc653);
+        return c.jump(entry::MOVE_PARTICLE);
     }
     c.call(entry::TROOP_FACING_SPRITE, 0x833f)?;
     c.run(0x833f, 1)?;
@@ -4193,7 +4193,7 @@ fn troop_arrived_at(c: &mut Ctx) -> Result<(), Bail> {
         c.restore(&[AX]);
         c.set_reg8(r8::AL, own);
         if meets {
-            return c.jump(0x7429);
+            return c.jump(entry::TROOPS_MEET);
         }
         return tell_troops_83fd(c);
     }
@@ -5762,9 +5762,180 @@ pub fn text_box_click(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let s = c.map_selection();
     if s.panel != 0 && s.equipment_panel != 0 {
         c.run(start, 5)?; // cmp; jz; cmp; jz; jmp
-        return c.jump(0x7e97);
+        return c.jump(entry::EQUIPMENT_PANEL_CLICK);
     }
     c.run(start, if s.panel == 0 { 3 } else { 5 })?; // cmp; jz; mov si
     c.set_reg(SI, s.selected);
     c.jump(entry::SELECT_PLACE_AND_TELL)
+}
+
+/// `loc_01269`, for each troop ([`super::story::sum_three_records`]): a
+/// troop in training (state 4) with equipment bit 4 adds its men to BX.
+pub fn add_armed_men(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x1269)?;
+    let mut c = Ctx::new(m);
+    let t = Troop(c.reg(SI));
+    let armed = is_armed(&mut c, t);
+    c.run(start, armed.cost())?;
+    if armed == Armed::Yes {
+        let men = t.size(&mut c) as u16;
+        let sum = c.reg(BX);
+        c.set_reg(BX, sum.wrapping_add(men));
+    }
+    c.ret()
+}
+
+/// `loc_02d62`, for each troop ([`super::story::send_troops_to_the_palace`]):
+/// a troop in training (state 4) with equipment bit 4 goes on the list at
+/// BX.
+pub fn list_armed_troop(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x2d62)?;
+    let mut c = Ctx::new(m);
+    let t = Troop(c.reg(SI));
+    let armed = is_armed(&mut c, t);
+    c.run(start, armed.cost())?;
+    if armed == Armed::Yes {
+        let at = c.reg(BX);
+        c.set_word(at, t.offset());
+        c.set_reg(BX, at.wrapping_add(2));
+    }
+    c.ret()
+}
+
+/// Whether a troop is one for the last battle ([`is_armed`]): the two
+/// callbacks test it alike, instruction for instruction.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Armed {
+    OtherState,
+    Unequipped,
+    Yes,
+}
+
+impl Armed {
+    /// The instructions of the test, and of what follows it.
+    fn cost(self) -> u32 {
+        match self {
+            Armed::OtherState => 3,
+            Armed::Unequipped => 5,
+            Armed::Yes => 7,
+        }
+    }
+}
+
+/// State 4 (in training, and nothing else), with equipment bit 4.
+fn is_armed(c: &mut Ctx, t: Troop) -> Armed {
+    if t.state(c) != 4 {
+        Armed::OtherState
+    } else if t.equipment(c) & 4 == 0 {
+        Armed::Unequipped
+    } else {
+        Armed::Yes
+    }
+}
+
+/// `loc_01ea1`, for each troop of a place the Harkonnens may attack: one
+/// more in DX when its state is below 8 (spice and army, not ecology).
+pub fn count_troop_below_8(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x1ea1)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 3)?;
+    let counts = Troop(c.reg(SI)).state(&mut c) < 8;
+    let n = c.reg(DX);
+    c.set_reg(DX, n.wrapping_add(counts as u16));
+    c.ret()
+}
+
+/// `loc_01ea9`, for each of your troops at the attack's target: bit 400h
+/// of its word 12h, and the troop marked (`mark_troop_10`).
+pub fn warn_troop(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x1ea9)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 2)?;
+    let t = Troop(c.reg(SI));
+    let w = t.word_12(&mut c);
+    t.set_word_12(&mut c, w | 0x400);
+    c.jump(entry::MARK_TROOP_10)
+}
+
+/// `loc_01eb1`, for each troop at the attack's target once it comes: bit
+/// 400h of its word 12h ([`warn_troop`]) gives way to 800h.
+pub fn troop_attacked(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x1eb1)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 5)?;
+    let t = Troop(c.reg(SI));
+    let w = t.word_12(&mut c) & !0x400 | 0x800;
+    c.set_reg(AX, w);
+    t.set_word_12(&mut c, w);
+    c.ret()
+}
+
+/// `loc_07d68`: the equipment panel closed: what it shows packed back
+/// into the troop ([`pack_troop_equipment`]), its particle dropped, the
+/// bits gained and lost since it opened noted
+/// ([`g::TOPIC_TROOP_EQUIPMENT_GAINED`], [`g::TOPIC_TROOP_EQUIPMENT_LOST`]),
+/// also whether bit 40h was gained at the last place
+/// ([`g::TOPIC_TROOP_GAINED_HERE`]); the troop comments on it
+/// (`comment_on_troop`, 0Ch), and with no text box up the selected
+/// troop's panel is shown again.
+pub fn close_equipment_panel(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x7d68)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 5)?;
+    c.update_map_selection(|t| t.equipment_panel = 0);
+    c.set_word(g::SPRITE_LIST_2, 0);
+    c.set_reg(SI, 0x1940);
+    c.call(entry::PARTICLES_UPDATE_DIRTY_RECT, 0x7d7b)?;
+    c.run(0x7d7b, 1)?;
+    let t = shown_troop_record(&mut c, 0x7d7e)?;
+    c.run(0x7d7e, 1)?;
+    c.call(entry::PACK_TROOP_EQUIPMENT, 0x7d81)?;
+    let _ = t; // SI
+    equipment_changed(c.m, 0x7d81)
+}
+
+/// `loc_07d81`, [`close_equipment_panel`] once troop SI's equipment is
+/// set (also after it took some by an order, `orders::order_weapons`).
+pub fn equipment_changed(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x7d81)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::DROP_TROOP_PARTICLE, 0x7d84)?;
+    let t = Troop(c.reg(SI));
+    let now = t.equipment(&mut c);
+    let before = c.byte(g::TOPIC_TROOP_EQUIPMENT_GAINED);
+    let changed = now ^ before;
+    let (gained, lost) = (now & changed, before & changed);
+    let at = t.location(&mut c);
+    let here = at == c.word(g::LAST_PLACE);
+    let state = t.state(&mut c) & 0x0f;
+    let new_40 = gained & 0x40 != 0;
+    c.run(0x7d84, 11 + if new_40 { 3 + here as u32 } else { 0 } + 4 + (state == 8) as u32)?;
+    c.set_byte(g::TOPIC_TROOP_EQUIPMENT_GAINED, gained);
+    c.set_byte(g::TOPIC_TROOP_EQUIPMENT_LOST, lost);
+    c.set_byte(g::TOPIC_TROOP_GAINED_HERE, if new_40 && here { 0x40 } else { 0 });
+    c.set_reg8(r8::BL, changed);
+    c.set_reg(AX, (gained as u16) << 8 | state as u16);
+    if new_40 {
+        c.set_reg(DI, at);
+    }
+    if state == 8 {
+        c.call(entry::TROOP_JOB_CHECK, 0x7dbd)?;
+    }
+    c.run(0x7dbd, 2)?;
+    c.set_reg8(r8::AL, 0x0c);
+    c.call(entry::COMMENT_ON_TROOP, 0x7dc2)?;
+    let text = c.word(g::TEXT_BOX_FLAGS);
+    c.run(0x7dc2, if text != 0 { 4 } else { 5 })?;
+    c.update_map_selection(|t| t.panel = 0);
+    if text != 0 {
+        return c.ret();
+    }
+    let selected = c.map_selection().selected;
+    c.set_reg(SI, selected);
+    c.call(entry::REFRESH_SELECTED_TROOP, 0x7dd5)?;
+    c.run(0x7dd5, 1)?;
+    c.call(entry::SELECT_PLACE_AND_TELL, 0x7dd8)?;
+    c.run(0x7dd8, 1)?;
+    c.ret()
 }

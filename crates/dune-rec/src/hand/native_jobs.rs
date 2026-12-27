@@ -319,8 +319,8 @@ fn training(w: &mut World, t: u16, p: u16) -> Option<()> {
 }
 
 /// `loc_072b0`, job 5: espionage. Once a quarter of its time past
-/// ([`troop_jobs::spy_times`]): its rate (the flagged troops' count when
-/// 0: not modelled), past half the report (the Harkonnens' strength
+/// ([`troop_jobs::spy_times`]): its rate (when 0, how many troops there
+/// were flagged, `loc_068d2`: none, no report), past half the report (the Harkonnens' strength
 /// there per its rate, `loc_033be`), then done (bit 40h of byte 10h). Unless the place's own
 /// troop, a spy may be found out ([`troop_jobs::spy_found_out`]) and
 /// started (not modelled when it is).
@@ -331,21 +331,39 @@ fn espionage(w: &mut World, t: u16, p: u16) -> Option<()> {
         let (half, quarter) = troop_jobs::spy_times(skill);
         if troop_jobs::past(quarter, elapsed) {
             if w.word(t + troop::RATE) == 0 {
-                return super::world::nm("the flagged troops counted");
+                let flagged = unflag_troops(w, p)?;
+                w.set_word(t + troop::RATE, flagged);
             }
-            if !troop_jobs::past(half, elapsed) {
-                return spy_found_out(w, t, p, elapsed, skill);
-            }
-            super::native_step::measure_forces(w, p)?;
             let rate = w.word(t + troop::RATE);
-            let Some(report) = troop_jobs::spy_report(w.word(g::TOPIC_PLACE_HARKONNEN_STRENGTH), rate) else {
-                return super::world::nm("a division fault");
-            };
-            w.set_word(t + troop::WORD_0E, report);
+            if rate != 0 {
+                if !troop_jobs::past(half, elapsed) {
+                    return spy_found_out(w, t, p, elapsed, skill);
+                }
+                super::native_step::measure_forces(w, p)?;
+                let Some(report) = troop_jobs::spy_report(w.word(g::TOPIC_PLACE_HARKONNEN_STRENGTH), rate) else {
+                    return super::world::nm("a division fault");
+                };
+                w.set_word(t + troop::WORD_0E, report);
+            }
             w.set_byte(t + troop::BYTE_10, w.byte(t + troop::BYTE_10) | 0x40);
         }
     }
     spy_found_out(w, t, p, elapsed, skill)
+}
+
+/// `loc_068d2`: the troops at the place `p` with bit 10h of byte 10h
+/// counted, the bit cleared (their pictures drawn again: display).
+fn unflag_troops(w: &mut World, p: u16) -> Option<u16> {
+    let mut n = 0;
+    super::native_raids::each_troop(w, p, |w, x, _| {
+        let b = w.byte(x + troop::BYTE_10);
+        if b & 0x10 != 0 {
+            w.set_byte(x + troop::BYTE_10, b & !0x10);
+            n += 1;
+        }
+        Some(())
+    })?;
+    Some(n)
 }
 
 /// `loc_072f7`: the spy, unless the place's own troop, found out on a

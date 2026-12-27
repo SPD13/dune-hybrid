@@ -190,10 +190,10 @@ pub fn load_save_cl(m: &mut Machine, start: u16) -> Result<(), Bail> {
     use pc::cpu::DF;
     entered(start, 0xb3b0)?;
     let mut c = Ctx::new(m);
-    let caller = c.byte(g::COMM_CALLER);
+    let caller = c.byte(g::GAME_ENDING);
     c.run(0xb3b0, if caller != 0 { 3 } else { 2 })?;
     if caller != 0 {
-        return c.jump(0x0e49);
+        return c.jump(entry::LOAD_SAVE_AFTER_THE_END);
     }
     c.run(0xb3ba, 4)?;
     let cl = c.reg8(r8::CL).wrapping_add(0x31);
@@ -866,6 +866,7 @@ pub fn particles_spawn_variant(m: &mut Machine, start: u16) -> Result<(), Bail> 
         c.set_reg(SI, si);
         return c.ret();
     }
+    super::world::display_draw(c.m, bx);
     c.call(entry::RAND_BELOW, 0xc5fa)?;
     c.run(0xc5fa, 8)?;
     let ax = c.reg(AX);
@@ -1434,4 +1435,76 @@ fn ret_mouse_tail(c: &mut Ctx) -> Result<(), Bail> {
         return super::mouse::draw_mouse(c.m, 0xdbec);
     }
     Ok(())
+}
+
+/// `loc_0c653`: the particle DI moved so that its sprite's middle is at
+/// (DX, BX), and what it covered before and now drawn again
+/// (`particles_update_dirty_rect`: its old rectangle, stretched by the
+/// move to the right and down, or from its new corner).
+pub fn move_particle(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0xc653)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 1)?;
+    c.call(entry::OPEN_ONMAP_RESOURCE, 0xc656)?;
+    c.run(0xc656, 2)?;
+    let at = c.reg(DI);
+    let sprite = c.word(at.wrapping_add(8));
+    c.set_reg(AX, sprite);
+    c.call(entry::CENTER_SPRITE_COORDINATES, 0xc65c)?;
+    c.run(0xc65c, 3)?;
+    let old = [0u16, 2, 4, 6].map(|k| c.word(at.wrapping_add(k)));
+    let dx = c.reg(DX).wrapping_sub(old[0]);
+    let dy = c.reg(BX).wrapping_sub(old[1]);
+    c.set_reg(DX, dx);
+    c.set_reg(BX, dy);
+    c.call(entry::OPEN_ONMAP_RESOURCE, 0xc664)?;
+
+    let at = c.reg(DI);
+    let old = [0u16, 2, 4, 6].map(|k| c.word(at.wrapping_add(k)));
+    let (dx, dy) = (c.reg(DX), c.reg(BX));
+    let (left, up) = ((dx as i16) < 0, (dy as i16) < 0);
+    let new = [old[0].wrapping_add(dx), old[1].wrapping_add(dy), old[2].wrapping_add(dx), old[3].wrapping_add(dy)];
+    c.run(0xc664, 17 + if left { 2 } else { 3 } + 2 + if up { 2 } else { 3 } + 2)?;
+    let mut dirty = old;
+    if left { dirty[0] = new[0] } else { dirty[2] = new[2] }
+    if up { dirty[1] = new[1] } else { dirty[3] = new[3] }
+    c.set_reg(AX, if up { new[1] } else { new[3] });
+    let rect = c.reg(SP).wrapping_sub(8);
+    c.set_reg(SP, rect);
+    let ds = c.sreg(DS);
+    c.push(ds);
+    c.pop();
+    c.set_sreg(ES, ds);
+    for k in 0..4u16 {
+        c.set_word(rect.wrapping_add(2 * k), dirty[k as usize]);
+        c.set_word(at.wrapping_add(2 * k), new[k as usize]);
+    }
+    c.set_reg(DI, rect);
+    c.set_reg(SI, rect);
+    c.call(entry::PARTICLES_UPDATE_DIRTY_RECT, 0xc6a9)?;
+    c.run(0xc6a9, 2)?;
+    let sp = c.add(W, rect, 8);
+    c.set_reg(SP, sp);
+    c.ret()
+}
+
+/// `loc_00e49`: a game loaded from the game-over screen: video 0Dh played
+/// with the head going down, the game not over any more, then slot CL
+/// loaded ([`load_save_cl`]).
+pub fn load_save_after_the_end(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    entered(start, 0x0e49)?;
+    let mut c = Ctx::new(m);
+    let over = c.byte(g::GAME_ENDING) != 0;
+    c.run(start, if over { 5 } else { 3 })?;
+    c.save(&[CX]);
+    if over {
+        c.set_reg(AX, 0x0d);
+        c.call(entry::PLAY_VIDEO_LOWERING_HEAD, 0x0e57)?;
+        c.run(0x0e57, 2)?;
+        c.set_byte(g::GAME_ENDING, 0);
+        c.update_conversation(|t| t.talker = 0);
+    }
+    c.run(0x0e62, 2)?;
+    c.restore(&[CX]);
+    c.jump(entry::LOAD_SAVE_CL)
 }

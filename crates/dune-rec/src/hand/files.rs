@@ -92,14 +92,15 @@ pub fn wait_processing_frame_tasks(m: &mut Machine, start: u16) -> Result<(), Ba
         let seen = c.timer();
         c.set_reg(AX, seen);
         loop {
-            // The timer moves on in its interrupt: the stretch bails then.
+            c.run(0xe3a5, 1)?;
             let now = c.timer();
+            c.cmp(W, seen, now);
+            c.run(0xe3a9, 1)?;
             if now != seen {
                 break;
             }
-            c.run(0xe3a5, 2)?;
         }
-        c.run(0xe3a5, 3)?;
+        c.run(0xe3ab, 1)?;
         c.call(code::SAVE_REGS, 0xe3ae)?;
         c.run(0xe3ae, 1)?;
         c.call(code::PROCESS_FRAME_TASKS, 0xe3b1)?;
@@ -1299,4 +1300,51 @@ pub fn allocator_free_space(m: &mut Machine, start: u16) -> Result<(), Bail> {
         dst = pure::add(W, es, 0x1000);
         c.set_reg(DX, dst);
     }
+}
+
+/// `loc_0f27c`: the file named at DX written: created (DOS 3Ch), CX bytes
+/// from ES:DI written to it (40h), closed (3Eh). CF when it cannot be
+/// created or not all of it was written.
+pub fn write_file(m: &mut Machine, start: u16) -> Result<(), Bail> {
+    use pc::cpu::CF;
+    entered(start, 0xf27c)?;
+    let mut c = Ctx::new(m);
+    c.run(start, 3)?;
+    let size = c.reg(CX);
+    c.push(size);
+    c.set_reg8(r8::AH, 0x3c);
+    c.set_reg(CX, 0);
+    c.interp(0xf281, 0xf283)?;
+    let failed = c.flag(CF);
+    c.run(0xf283, if failed { 3 } else { 2 + 6 })?;
+    let size = c.pop();
+    c.set_reg(CX, size);
+    if failed {
+        return c.ret();
+    }
+    let file = c.reg(AX);
+    c.set_reg(BX, file);
+    let (ds, es) = (c.sreg(DS), c.sreg(ES));
+    c.push(ds);
+    c.push(es);
+    c.pop();
+    c.set_sreg(DS, es);
+    let di = c.reg(DI);
+    c.set_reg(DX, di);
+    c.set_reg8(r8::AH, 0x40);
+    c.interp(0xf28f, 0xf291)?;
+    c.run(0xf291, 4)?;
+    let ds = c.pop();
+    c.set_sreg(DS, ds);
+    let written = c.reg(AX);
+    let short = c.sub(W, written, size);
+    c.set_reg(AX, short);
+    let flags = c.m.cpu.flags();
+    c.push(flags);
+    c.set_reg8(r8::AH, 0x3e);
+    c.interp(0xf297, 0xf299)?;
+    c.run(0xf299, 2)?;
+    let flags = c.pop();
+    c.m.cpu.set_flags(flags);
+    c.ret()
 }
