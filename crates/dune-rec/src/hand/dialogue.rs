@@ -4566,6 +4566,7 @@ pub fn reward_talk_by_talker(m: &mut Machine, start: u16) -> Result<(), Bail> {
 /// the `div`'s remainder and quotient).
 fn charisma_tail(c: &mut Ctx, ax: u16) -> Result<(), Bail> {
     let reach = ax.wrapping_add(0x14);
+    c.set_reg(AX, ax);
     c.run(0xa1aa, if reach < 0x64 { 11 } else { 7 })?;
     c.set_reg(AX, reach);
     c.set_word(g::REACH, reach);

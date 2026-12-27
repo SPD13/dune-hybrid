@@ -61,6 +61,9 @@ struct Args {
     gfx_trace: Option<PathBuf>,
     /// Start from a snapshot (as saved by the web app or `Machine::save_state`).
     snapshot: Option<PathBuf>,
+    /// `--compare FILE`: at the end, the machine against this snapshot (the
+    /// one the walkthrough took there): the `compare:` line.
+    compare: Option<PathBuf>,
     /// `--save FILE`: a save copied in as `<out>/saves/DUNE37S1.SAV` (the
     /// event `load:1` loads it).
     save: Option<PathBuf>,
@@ -131,6 +134,7 @@ fn parse() -> Result<Args, String> {
         wav: None,
         gfx_trace: None,
         snapshot: None,
+        compare: None,
         save: None,
         sim_only: None,
         sim_script: None,
@@ -163,6 +167,7 @@ fn parse() -> Result<Args, String> {
             "--wav" => a.wav = Some(v()?.into()),
             "--gfx-trace" => a.gfx_trace = Some(v()?.into()),
             "--snapshot" => a.snapshot = Some(v()?.into()),
+            "--compare" => a.compare = Some(v()?.into()),
             "--save" => a.save = Some(v()?.into()),
             "--sim-only" => a.sim_only = Some(v()?.parse().map_err(|e| format!("{e}"))?),
             "--sim-script" => a.sim_script = Some(v()?.into()),
@@ -217,17 +222,82 @@ fn parse() -> Result<Args, String> {
                 a.monkey = Some((seed, start, step));
             }
             "--events" => {
-                for ev in v()?.split(',') {
-                    let parts: Vec<String> = ev.split(':').map(String::from).collect();
-                    let t = parts[0].parse().map_err(|e| format!("{e}"))?;
-                    a.events.push((t, parts[1..].to_vec()));
-                }
+                parse_events(&v()?, &mut a.events)?;
+                a.events.sort_by(|x, y| x.0.total_cmp(&y.0));
+            }
+            "--events-file" => {
+                let path = v()?;
+                parse_events(&fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?, &mut a.events)?;
                 a.events.sort_by(|x, y| x.0.total_cmp(&y.0));
             }
             _ => return Err(format!("unknown option {k}")),
         }
     }
     Ok(a)
+}
+
+/// Events `T:kind:...`, separated by commas or white space; `#` starts a
+/// comment (`--events-file`).
+fn parse_events(text: &str, out: &mut Vec<(f64, Vec<String>)>) -> Result<(), String> {
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("");
+        for ev in line.split([',', ' ', '\t']).filter(|e| !e.is_empty()) {
+            let parts: Vec<String> = ev.split(':').map(String::from).collect();
+            let t = parts[0].parse().map_err(|e| format!("{ev}: {e}"))?;
+            if parts.len() < 2 {
+                return Err(format!("{ev}: no event"));
+            }
+            out.push((t, parts[1..].to_vec()));
+        }
+    }
+    Ok(())
+}
+
+/// `--compare`: the machine against a snapshot taken at this point of the
+/// same game (the walkthrough's): the instruction count, the registers and
+/// the memory, as [`state_hash`] takes them (not the dead stack, nor the
+/// arithmetic flags). Where the memory differs: how many bytes, and the
+/// first ones (those of the data segment by their offset there).
+fn compare_snapshot(m: &mut Machine, exe: &[u8], args: &Args, path: &PathBuf) {
+    // (A snapshot opens the files that were open.)
+    let files = OverlayFs { game: DirFs { root: args.dir.clone() }, saves: DirFs { root: args.out.join("saves") } };
+    let mut b = Machine::new(exe, "", Box::new(files)).unwrap();
+    let data = fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    if let Err(e) = b.load_state(&data) {
+        println!("compare: {e}");
+        return;
+    }
+    m.hw.copy_owned();
+    let ds = pc::GAME_DS as usize * 16;
+    let dead = pc::rec::dead_stack(&b.cpu);
+    // The FLAGS word of a service's INT frame.
+    let frame = (b.cpu.sregs[pc::cpu::CS] == pc::STUB_SEG).then(|| pc::cpu::linear(b.cpu.sregs[pc::cpu::SS], b.cpu.regs[pc::cpu::SP].wrapping_add(4)) as usize);
+    let live = |i: usize| match frame {
+        Some(a) if i == a => !0xd5,
+        Some(a) if i == a + 1 => !0x08,
+        _ => 0xffu8,
+    };
+    let diff: Vec<usize> = (0..m.hw.mem.len().min(b.hw.mem.len())).filter(|&i| m.hw.mem[i] != b.hw.mem[i] && !dead.contains(&i) && (m.hw.mem[i] ^ b.hw.mem[i]) & live(i) != 0).collect();
+    m.hw.poison_owned();
+    let in_ds = diff.iter().filter(|&&i| (ds..ds + 0x1_0000).contains(&i)).count();
+    let named = |c: &pc::cpu::Cpu| -> Vec<(&'static str, u16)> {
+        let general = ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di"].into_iter().zip(c.regs);
+        let segments = ["es", "cs", "ss", "ds"].into_iter().zip(c.sregs);
+        general.chain(segments).chain([("ip", c.ip), ("flags", c.flags() & !0x08d5)]).collect()
+    };
+    let off: Vec<String> = named(&m.cpu).iter().zip(named(&b.cpu)).filter(|(a, b)| a.1 != b.1).map(|(a, b)| format!("{} {:04x} vs {:04x}", a.0, a.1, b.1)).collect();
+    let regs = off.is_empty();
+    let first: Vec<String> = diff.iter().take(16).map(|&i| if (ds..ds + 0x1_0000).contains(&i) { format!("ds:{:04x}", i - ds) } else { format!("{i:05x}") }).collect();
+    println!(
+        "compare: {}: instructions {} vs {}, registers {}, {} bytes of the memory differ, {in_ds} of them in the data segment{}{}",
+        if diff.is_empty() && regs && m.cpu.instructions == b.cpu.instructions { "equal" } else { "DIFFERS" },
+        m.cpu.instructions,
+        b.cpu.instructions,
+        if regs { "equal".into() } else { format!("[{}]", off.join(", ")) },
+        diff.len(),
+        if diff.is_empty() { "" } else { ": " },
+        first.join(" "),
+    );
 }
 
 /// Summary of `--rec`: shadow results per routine, or call counts.
@@ -458,6 +528,21 @@ fn state_hash(m: &Machine) -> String {
             masked = v;
             all = &masked;
         }
+    }
+    // STATE_LOOSE=1 (for a search, `walk.py find`): nor those of any word
+    // of the live stack that can be a pushed FLAGS (`pushf`), which hold
+    // the same inexact flags and mean nothing until popped.
+    let loose;
+    if std::env::var_os("STATE_LOOSE").is_some() && !dead.is_empty() {
+        let mut v = all.to_vec();
+        for a in (dead.end..dead.start + (0x3cbc - 0x39c0)).step_by(2) {
+            let w = u16::from_le_bytes([v[a], v[a + 1]]);
+            if w & 0xf02a == 2 {
+                v[a..a + 2].copy_from_slice(&(w & !0x08d5).to_le_bytes());
+            }
+        }
+        loose = v;
+        all = &loose;
     }
     let mem = fnv(0xcbf2_9ce4_8422_2325, &all[..dead.start.min(all.len())]);
     let mem = fnv(mem, &all[dead.end.min(all.len())..]);
@@ -905,8 +990,10 @@ fn main() -> ExitCode {
             m.hw.copy_owned();
             let hash = state_hash(&m);
             m.hw.poison_owned();
+            // (STATE_FROM's fine steps: to the nanosecond.)
+            let digits = if std::env::var_os("STATE_FROM").is_some() { 9 } else { 3 };
             println!(
-                "state {shot:04} {:.3}s insn {} {} at {:04x}:{:04x} stack {:04x}:{:04x}",
+                "state {shot:04} {:.digits$}s insn {} {} at {:04x}:{:04x} stack {:04x}:{:04x}",
                 m.now_ns() as f64 / 1e9 - t0,
                 m.cpu.instructions,
                 hash,
@@ -975,6 +1062,9 @@ fn main() -> ExitCode {
             break r;
         }
     };
+    if let Some(path) = &args.compare {
+        compare_snapshot(&mut m, &exe, &args, path);
+    }
     if args.call_each > 0 {
         let entries: Vec<u16> = match &args.call_only {
             Some(es) => es.clone(),

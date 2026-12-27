@@ -23,7 +23,10 @@
 # ../dune-hybrid/tests-data/saves).
 . "$(dirname "$0")/common.sh"
 SAVES=${SAVES:-$REPO/../dune-hybrid/tests-data/saves}
-S=$LIFT_DATA/suite; mkdir -p $S/ref $S/run
+# The games run side by side (JOBS=1: one after the other). RUN: the folder
+# of a check's games, for two checks at once (`RUN=inplace REC_INPLACE=1`).
+S=$LIFT_DATA/suite; RUN=${RUN:-run}; JOBS=${JOBS:-7}
+mkdir -p $S/ref $S/$RUN
 SECS=${SECS:-300}
 cd "$REPO"
 
@@ -57,26 +60,39 @@ play() { # out-dir name seed lang save extra...
 mode=$1; shift
 [ "$mode" = record ] || [ "$mode" = check ] || { echo "usage: suite.sh record|check [ARGS]"; exit 2; }
 [ "$mode" = check ] && [ $# -eq 0 ] && set -- --rec on
-echo "$CASES" | while read name seed lang save; do
-    if [ "$save" != "-" ] && [ ! -f "$save" ]; then echo "$name: no save $save, skipped"; continue; fi
+one() { # name seed lang save extra...
+    name=$1; seed=$2; lang=$3; save=$4; shift 4
+    if [ "$save" != "-" ] && [ ! -f "$save" ]; then echo "$name: no save $save, skipped"; return; fi
     if [ "$mode" = record ]; then
         play $S/ref $name $seed $lang $save
         echo "$name: recorded $(wc -l < $S/ref/$name.st) states"
     else
-        play $S/run $name $seed $lang $save "$@"
-        dm=$(diff $S/ref/$name.st $S/run/$name.st | grep '^<' | head -1)
-        ds=$(diff $S/ref/$name.shots $S/run/$name.shots | grep '^<' | head -1)
-        dv=$(diff $S/ref/$name.sav $S/run/$name.sav | grep '^<' | head -1)
+        play $S/$RUN $name $seed $lang $save "$@"
+        dm=$(diff $S/ref/$name.st $S/$RUN/$name.st | grep '^<' | head -1)
+        ds=$(diff $S/ref/$name.shots $S/$RUN/$name.shots | grep '^<' | head -1)
+        dv=$(diff $S/ref/$name.sav $S/$RUN/$name.sav | grep '^<' | head -1)
         n=$(wc -l < $S/ref/$name.st)
         # The clock kept in Rust (see dune-rec's hand/clock.rs): any
         # unforeseen write of its words fails the case.
-        ck=$(grep '^clock:' $S/run/$name.log | sed 's/^clock: //')
+        ck=$(grep '^clock:' $S/$RUN/$name.log | sed 's/^clock: //')
         case "$ck" in "0 sync-ins"*) dc="" ;; *) dc="clock [$ck]" ;; esac
         for t in troops locations "text box" "dialogue text" conversation "map view" "map selection" flight "typed message" "screen buffers" "mouse" "sound" "video" "travel" "font pen" "voice buffers" "characters" "player" "smugglers" "progress" "topic troop" "topic place" "place forces" "economy" "situation" "sequence" "phrase" "sentence" "messages" "phrase args"; do
-            tr=$(grep "^$t:" $S/run/$name.log | sed "s/^$t: //")
+            tr=$(grep "^$t:" $S/$RUN/$name.log | sed "s/^$t: //")
             case "$tr" in "0 sync-ins"*) ;; *) dc="$dc $t [$tr]" ;; esac
         done
-        if [ -z "$dm$ds$dv$dc" ]; then echo "$name: $n states, the save, the clock and the tables equal ($(cat $S/run/$name.sav))"
+        if [ -z "$dm$ds$dv$dc" ]; then echo "$name: $n states, the save, the clock and the tables equal ($(cat $S/$RUN/$name.sav))"
         else echo "$name: DIFFERS state [$dm] screen [$ds] save [$dv] $dc"; fi
     fi
-done
+}
+k=0
+while read c; do
+    set -f; f=$c; set +f
+    # (Each in a subshell: its variables are its own.)
+    (one $f "$@" > $S/$RUN/case-$k.txt) < /dev/null &
+    k=$((k + 1))
+    [ $((k % JOBS)) -ne 0 ] || wait
+done <<EOF
+$CASES
+EOF
+wait
+i=0; while [ $i -lt $k ]; do cat $S/$RUN/case-$i.txt; i=$((i + 1)); done

@@ -5592,23 +5592,25 @@ pub fn message_subject(m: &mut Machine, start: u16) -> Result<(), Bail> {
     // reads them (459Bh, 45A6h, 45ACh, 45B0h): an interrupt in the
     // stretch before can move them.
     c.run(0x4593, 3)?; // cmp; jb; mov di
+    c.set_reg(DI, 0xffff);
     let pointer = c.word(g::MAP_POINTER_BOX);
     if pointer == 0 {
         c.run(0x459b, 3)?; // mov dx; or; jz
-        c.set_reg(DI, 0xffff);
         c.set_reg(DX, 0);
         return subject_tail(&mut c, 0xffff);
     }
     // The pointer's direction from the mouse.
     c.run(0x459b, 4)?; // mov dx; or; jz; add
+    let middle = pointer.wrapping_add(0x0b);
+    c.set_reg(DX, middle);
     let mouse_x = c.word(super::globals::MOUSE_X);
     c.run(0x45a6, 2)?; // sub; neg
+    c.set_reg(DX, mouse_x.wrapping_sub(middle));
     let mouse_y = c.word(super::globals::MOUSE_Y);
     c.run(0x45ac, 1)?; // mov bx
+    c.set_reg(BX, mouse_y);
     let top = c.word(g::MAP_POINTER_BOX_BOTTOM);
     c.run(0x45b0, 2)?; // sub; call
-    c.set_reg(DI, 0xffff);
-    c.set_reg(DX, mouse_x.wrapping_sub(pointer.wrapping_add(0x0b)));
     c.set_reg(BX, mouse_y.wrapping_sub(top));
     let direction_ = math::direction_of(&mut c, 0x45b7)?;
     // By eighths, only near an eighth's middle.

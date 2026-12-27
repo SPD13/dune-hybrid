@@ -1,7 +1,9 @@
 //! Recompiled routines of DNCDPRG.EXE (seg000), for [`pc::rec`].
 //!
 //! `src/generated.rs` is produced by `dune-lift` from your own copy of the
-//! game and is game-derived: it is git-ignored and must not be shared.
+//! game and is game-derived: it is git-ignored and must not be shared. It
+//! is compiled by a crate of its own (`dune-gen`), so that a change to a
+//! hand port doesn't compile its 17 MB again.
 //!
 //! ```sh
 //! cargo run --release -p lift -- --exe GAME/DNCDPRG.EXE \
@@ -20,83 +22,10 @@ use std::sync::OnceLock;
 
 pub use pc::rec::{Bail, Routine};
 
-#[cfg(has_generated)]
-#[allow(clippy::all, unused_mut, unused_variables, unused_imports, unused_parens, unreachable_code, non_snake_case)]
-mod generated;
-
 pub mod hand;
 
-/// A lifted driver: what [`pc::rec::Rec::with_driver`] takes.
-pub struct Driver {
-    pub name: &'static str,
-    pub routines: &'static [(u16, Routine)],
-    pub leaders: &'static [(u16, Routine)],
-    pub names: &'static [(u16, &'static str)],
-    /// The code bytes it was lifted from (ranges, FNV-1a hash).
-    pub code: (&'static [(u16, u16)], u64),
-    /// `DS:` offset of the word holding its segment (the segment of its
-    /// table's first far pointer, as seg000:e5e5, e7ce, e775 load them).
-    pub seg_at: u16,
-}
-
-macro_rules! driver {
-    ($cfg:ident, $module:ident, $name:literal, $seg_at:literal) => {
-        #[cfg($cfg)]
-        #[allow(clippy::all, dead_code, unused_mut, unused_variables, unused_imports, unused_parens, unreachable_code, non_snake_case)]
-        mod $module;
-        #[cfg($cfg)]
-        fn $module() -> Option<Driver> {
-            Some(Driver {
-                name: $name,
-                routines: $module::ROUTINES,
-                leaders: $module::LEADERS,
-                names: $module::NAMES,
-                code: $module::CODE,
-                seg_at: $seg_at,
-            })
-        }
-        #[cfg(not($cfg))]
-        fn $module() -> Option<Driver> {
-            None
-        }
-    };
-}
-
-driver!(has_generated_vga, generated_vga, "graphics", 0x38b7);
-driver!(has_generated_music, generated_music, "music", 0x396f);
-driver!(has_generated_sound, generated_sound, "sound", 0x398b);
-
-/// The lifted drivers present (`src/generated_{vga,music,sound}.rs`), in
-/// the order of their code spaces (1, 2, ...).
-pub fn drivers() -> Vec<Driver> {
-    [generated_vga(), generated_music(), generated_sound()].into_iter().flatten().collect()
-}
-
-#[cfg(has_generated)]
-mod gen_tables {
-    pub fn routines() -> &'static [(u16, super::Routine)] {
-        super::generated::ROUTINES
-    }
-    pub fn leaders() -> &'static [(u16, super::Routine)] {
-        super::generated::LEADERS
-    }
-    pub fn names() -> &'static [(u16, &'static str)] {
-        super::generated::NAMES
-    }
-}
-
-#[cfg(not(has_generated))]
-mod gen_tables {
-    pub fn routines() -> &'static [(u16, super::Routine)] {
-        &[]
-    }
-    pub fn leaders() -> &'static [(u16, super::Routine)] {
-        &[]
-    }
-    pub fn names() -> &'static [(u16, &'static str)] {
-        &[]
-    }
-}
+use dune_gen as gen_tables;
+pub use dune_gen::{Driver, drivers};
 
 /// The hand-written ports in use: all of them, none with `REC_NO_HAND=1`
 /// in the environment, or all but the entries in `REC_HAND_SKIP` (hex,

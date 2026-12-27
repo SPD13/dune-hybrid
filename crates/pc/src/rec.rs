@@ -193,6 +193,16 @@ pub struct Rec {
     pub deferred_retried: u64,
     /// Bail at interrupts again (the second replay of such a call).
     no_through: bool,
+    /// `REC_STRETCHES=N`: in the shadow replays, the port's state at the
+    /// end of the first N runs of every stretch compared with the
+    /// original's there, whether or not an interrupt was due in it: a port
+    /// must hold the exact state wherever it could stop
+    /// ([`Machine::check_stretch`]).
+    stretches: u32,
+    stretch_runs: std::collections::HashMap<(u16, u16), u32>,
+    /// The stretches found different (start, end), each reported once.
+    stretch_bad: std::collections::BTreeSet<(u16, u16)>,
+    pub stretches_checked: u64,
     busy: bool,
     /// Shadow mode: calls in progress, innermost last.
     pending: Vec<Pending>,
@@ -298,12 +308,18 @@ struct Driver {
     forms: Vec<u64>,
 }
 
+/// A stretch stepped on a scratch CPU: the CPU, and what it wrote.
+type Scratch = (Cpu, std::collections::HashMap<u32, u8>);
+
 /// A stretch started at `cpu` (its first instruction) with a recorded
 /// interrupt due inside it, run by Rust without it.
 struct Deferred {
     cpu: Cpu,
     mem: Vec<u8>,
     log: Option<(usize, usize)>,
+    /// An interrupt is due inside it; else it is only checked
+    /// (`REC_STRETCHES`).
+    due: bool,
 }
 
 /// seg000's code, physical, and the byte the program patches itself
@@ -428,6 +444,10 @@ impl Rec {
             deferred_bailed: 0,
             deferred_retried: 0,
             no_through: false,
+            stretches: std::env::var("REC_STRETCHES").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            stretch_runs: Default::default(),
+            stretch_bad: Default::default(),
+            stretches_checked: 0,
             busy: false,
             skip: None,
             last_bail: None,
@@ -1779,9 +1799,22 @@ impl Machine {
                     lo = mid + 1;
                 }
             }
+            // There, or where the instruction it falls in ends: a `rep`
+            // string instruction counts its iterations, and the original
+            // takes nothing before its last (the ticks due meanwhile are
+            // one interrupt).
+            let j = len as u64 - left + lo;
+            let there = self.state_at(&at_start, j);
+            if let Some((c, _)) = &there {
+                lo += c.instructions - at_start.instructions - j;
+            }
+            if lo >= left {
+                self.cpu.instructions = cur + left;
+                return Ok(false);
+            }
             self.cpu.instructions = cur + lo;
             left -= lo;
-            self.events_here(Some((&at_start, len as u64 - left)))?;
+            self.events_here(Some((at_start.ip, len as u64 - left, there)))?;
         }
     }
 
@@ -1818,12 +1851,13 @@ impl Machine {
     /// handler run to its IRET (back to CS:IP, a frame in the dead stack),
     /// again until nothing is due.
     ///
-    /// `inside`: the CPU at the stretch's start and how many of its
-    /// instructions come before this one. The frame then goes where the
-    /// original pushes it, with its SP, IP and flags there (the stretch
-    /// stepped that far on a scratch CPU, [`Machine::state_at`]): the game
-    /// reads uninitialised locals, which can be such a frame's words.
-    fn events_here(&mut self, inside: Option<(&Cpu, u64)>) -> Result<(), Bail> {
+    /// `inside`: the stretch's start, how many of its instructions come
+    /// before this one, and the CPU and the stretch's writes by then (it is
+    /// stepped that far on a scratch CPU, [`Machine::state_at`]). The frame
+    /// then goes where the original pushes it, with its SP, IP and flags
+    /// there: the game reads uninitialised locals, which can be such a
+    /// frame's words.
+    fn events_here(&mut self, inside: Option<(u16, u64, Option<Scratch>)>) -> Result<(), Bail> {
         let deadline = self.run_deadline;
         // No port's stretch open (generated code, `rec_interp`): what an
         // earlier interrupt left is put back below SP now (a port that
@@ -1848,9 +1882,8 @@ impl Machine {
             // The stretch's writes before the interrupt's instruction (the
             // port makes them after its stretch).
             let mut before = std::collections::HashMap::new();
-            if let Some((start, j)) = inside
-                && let Some((mut there, writes)) = self.state_at(start, j)
-            {
+            if let Some((_, _, Some((there, writes)))) = &inside {
+                let (mut there, writes) = (there.clone(), writes.clone());
                 there.instructions = self.cpu.instructions;
                 self.cpu = there;
                 before = writes;
@@ -1879,7 +1912,7 @@ impl Machine {
             let rec = self.rec.as_mut().unwrap();
             rec.inplace_irqs += 1;
             if std::env::var_os("REC_INPLACE_TRACE").is_some() {
-                let (from, j) = inside.map_or((0, 0), |(c, j)| (c.ip, j));
+                let (from, j) = inside.as_ref().map_or((0, 0), |i| (i.0, i.1));
                 eprintln!("inplace irq {} insn {} at {:04x}:{:04x} sp {:04x} (stretch {from:04x} + {j}, port sp {:04x})", rec.inplace_irqs, self.cpu.instructions, back.0, back.1, back.2, port_cpu.regs[SP]);
             }
             let diag = rec.inplace_diag && self.nested_return.is_none();
@@ -1943,11 +1976,12 @@ impl Machine {
         }
     }
 
-    /// The CPU `j` instructions into a stretch from `start`, stepped by the
+    /// The CPU `j` instructions into a stretch from `start` (or where the
+    /// `rep` it falls in ends: its iterations count), stepped by the
     /// interpreter on a scratch copy (memory read as it is, its writes kept
     /// aside). None if it does I/O or meets anything but plain
     /// instructions, or without the interpreter.
-    fn state_at(&self, start: &Cpu, j: u64) -> Option<(Cpu, std::collections::HashMap<u32, u8>)> {
+    fn state_at(&self, start: &Cpu, j: u64) -> Option<Scratch> {
         #[cfg(feature = "interp")]
         {
             let mut c = start.clone();
@@ -1958,7 +1992,7 @@ impl Machine {
                     return None;
                 }
             }
-            (c.instructions == end).then_some((c, bus.writes))
+            Some((c, bus.writes))
         }
         #[cfg(not(feature = "interp"))]
         {
@@ -1970,7 +2004,11 @@ impl Machine {
     pub fn rec_stretch(&mut self, len: u32, through: bool) -> Result<bool, Bail> {
         self.rec_settle()?;
         if self.hw.io_log.replay.is_none() || !through || self.rec.as_ref().is_some_and(|r| r.no_through) {
-            return Ok(self.tick_due(len));
+            let due = self.tick_due(len);
+            if !due && self.hw.io_log.replay.is_some() {
+                self.defer_check();
+            }
+            return Ok(due);
         }
         let end = self.cpu.instructions + len as u64;
         self.hw.io_log.stopped = self.hw.io_log.stop_at < end;
@@ -1979,12 +2017,115 @@ impl Machine {
         }
         let due = matches!(self.hw.io_log.peek(), Some(&IoEvent::Irq { at, .. }) if at < end);
         if due && self.hw.io_log.mismatch.is_none() {
-            let d = Deferred { cpu: self.cpu.clone(), mem: self.hw.mem.clone(), log: self.hw.io_log.replay };
+            let d = Deferred { cpu: self.cpu.clone(), mem: self.hw.mem.clone(), log: self.hw.io_log.replay, due: true };
             let rec = self.rec.as_mut().unwrap();
             rec.defer = Some(d);
             rec.deferred += 1;
+        } else if !due {
+            self.defer_check();
         }
         Ok(false)
+    }
+
+    /// `REC_STRETCHES`: the stretch starting here to be checked at its end.
+    fn defer_check(&mut self) {
+        let Some(rec) = self.rec.as_mut() else { return };
+        if rec.stretches == 0 || self.hw.io_log.mismatch.is_some() {
+            return;
+        }
+        let runs = rec.stretch_runs.entry((self.cpu.sregs[CS], self.cpu.ip)).or_default();
+        if *runs >= rec.stretches {
+            return;
+        }
+        *runs += 1;
+        rec.defer = Some(Deferred { cpu: self.cpu.clone(), mem: self.hw.mem.clone(), log: self.hw.io_log.replay, due: false });
+    }
+
+    /// `REC_STRETCHES`, at the end of the stretch `d` run by a port: the
+    /// original interpreted over it must be in the port's state here, or the
+    /// port would leave a wrong one if it stopped here. Registers and flags
+    /// differing count when what follows reads them ([`Self::parts_from`]).
+    /// Reported (once per stretch), the replay then goes on as it was.
+    fn check_stretch(&mut self, d: Deferred) {
+        let now = self.cpu.instructions;
+        let at = (d.cpu.sregs[CS], d.cpu.ip);
+        let r_cpu = std::mem::replace(&mut self.cpu, d.cpu);
+        let r_mem = std::mem::replace(&mut self.hw.mem, d.mem);
+        self.hw.absorb();
+        let r_log = std::mem::replace(&mut self.hw.io_log.replay, d.log);
+        let mut ok = now >= self.cpu.instructions;
+        while ok && self.cpu.instructions < now {
+            let n = self.cpu.instructions;
+            ok = self.step_raw().is_ok() && self.hw.io_log.mismatch.is_none() && self.cpu.instructions > n;
+        }
+        let o_cpu = self.cpu.clone();
+        let mut diff = if !ok {
+            Some("the original does not run the same stretch".into())
+        } else {
+            compare(&o_cpu, &self.hw.mem, &r_cpu, &r_mem)
+        };
+        // Memory differing is never let through; registers and flags when
+        // something reads them.
+        let mut masked = r_cpu.clone();
+        (masked.regs, masked.sregs) = (o_cpu.regs, o_cpu.sregs);
+        masked.set_flags(o_cpu.flags());
+        let same_memory = ok && compare(&o_cpu, &self.hw.mem, &masked, &r_mem).is_none();
+        if diff.is_none() && self.hw.io_log.replay != r_log {
+            diff = Some("other I/O".into());
+        }
+        self.hw.io_log.mismatch = None;
+        self.hw.io_log.replay = r_log;
+        self.cpu = r_cpu;
+        self.hw.mem = r_mem;
+        self.hw.absorb();
+        if same_memory && diff.is_some() {
+            diff = self.parts_from(&o_cpu).map(|why| format!("{}, {why}", diff.unwrap()));
+        }
+        let ip = self.cpu.ip;
+        let rec = self.rec.as_mut().unwrap();
+        rec.stretches_checked += 1;
+        if let Some(d) = diff
+            && rec.stretch_bad.insert((at.1, ip))
+        {
+            eprintln!("rec stretch: {:04x}:{:04x} to {ip:04x} differs: {d}", at.0, at.1);
+        }
+    }
+
+    /// Whether going on from here runs differently from `other` (the
+    /// original's CPU here): both are stepped, without interrupts, until
+    /// they are the same again (what differed was not read: None), or part.
+    fn parts_from(&self, other: &Cpu) -> Option<String> {
+        #[cfg(feature = "interp")]
+        {
+            let (mut a, mut b) = (self.cpu.clone(), other.clone());
+            let overlay = || Overlay { hw: &self.hw, writes: std::collections::HashMap::new(), io: false };
+            let (mut ba, mut bb) = (overlay(), overlay());
+            for k in 0..4000 {
+                if a.ip != b.ip || a.sregs[CS] != b.sregs[CS] || a.instructions != b.instructions {
+                    return Some(format!("parting after {k} instructions, at {:04x} vs {:04x}", b.ip, a.ip));
+                }
+                if a.regs == b.regs && a.sregs == b.sregs && (a.flags() ^ b.flags()) & FLAG_BITS == 0 {
+                    let dead = dead_stack(&a);
+                    let at = |w: &Overlay, k: u32| w.writes.get(&k).copied().unwrap_or_else(|| self.hw.peek(k & 0xf_ffff));
+                    if ba.writes.keys().chain(bb.writes.keys()).all(|&k| dead.contains(&(k as usize)) || at(&ba, k) == at(&bb, k)) {
+                        return None;
+                    }
+                }
+                let (sa, sb) = (a.step(&mut ba), b.step(&mut bb));
+                if !matches!(sa, Step::Ok) || !matches!(sb, Step::Ok) || ba.io || bb.io {
+                    // (Flags no one read before an `INT` stay unread: no
+                    // service reads them.)
+                    let only_flags = a.regs == b.regs && a.sregs == b.sregs;
+                    return (!only_flags).then(|| format!("still so after {k} instructions, at {:04x}", b.ip));
+                }
+            }
+            (a.regs != b.regs || a.sregs != b.sregs).then(|| "still so after 4000 instructions".into())
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            let _ = other;
+            None
+        }
     }
 
     /// Shadow replay, at a port's boundary after a stretch it ran through an
@@ -1999,6 +2140,10 @@ impl Machine {
     pub fn rec_settle(&mut self) -> Result<(), Bail> {
         let Some(rec) = self.rec.as_mut() else { return Ok(()) };
         let Some(d) = rec.defer.take() else { return Ok(()) };
+        if !d.due {
+            self.check_stretch(d);
+            return Ok(());
+        }
         let now = self.cpu.instructions;
         let start = d.cpu.instructions;
         let at = d.cpu.ip;

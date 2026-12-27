@@ -1948,6 +1948,14 @@ impl Ctx<'_> {
             self.set_reg(r, v);
         }
     }
+    /// The word pushed `words` before the last one, still on the stack: what
+    /// a coming `pop` gives. (A path worked out before its `run` reads it
+    /// here: the `pop` itself comes after, or an interrupt due in the
+    /// stretch would find it done already.)
+    fn pushed(&mut self, words: u16) -> u16 {
+        let sp = self.reg(SP).wrapping_add(2 * words);
+        self.word_in(SS, sp)
+    }
     /// A word that a `push` then `pop` left in memory `words` below SP:
     /// the original wrote it, so the port does too.
     fn below_sp(&mut self, words: u16, v: u16) {

@@ -1669,12 +1669,12 @@ fn troop_take_equipment_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_reg(DI, place);
     c.save(&[BX, SI]);
     c.call(entry::NOTED_SPARE_EQUIPMENT, 0x77e2)?;
-    c.restore(&[BX, SI]);
-    let (troop, kind, place) = (Troop(c.reg(SI)), c.reg(BX), c.reg(DI));
+    let (troop, kind, place) = (Troop(c.pushed(0)), c.pushed(1), c.reg(DI));
     let two = kind == 1 && place == c.word(g::LAST_PLACE);
     let least = 1 + two as u8;
     let ok = c.byte(g::LOCATION_SPARE_EQUIPMENT.wrapping_add(kind)) >= least;
     c.run(0x77e2, 8 + if kind == 1 { 2 + two as u32 } else { 0 } + if ok { 7 } else { 0 })?;
+    c.restore(&[BX, SI]);
     c.set_reg8(r8::AL, least);
     if !ok {
         c.set_flag(CF, true);
@@ -2156,6 +2156,7 @@ pub fn refresh_all_troops(m: &mut Machine, start: u16) -> Result<(), Bail> {
         if place == 0 {
             c.run(0x6718, 4)?;
             c.set_reg(DI, 0);
+            c.set_reg(SI, g::TROOPS.wrapping_sub(Troop::SIZE));
             break;
         }
         let first = Location(place).first_troop(&mut c);
@@ -2342,6 +2343,7 @@ pub fn lower_spare_by_movers(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x8018)?;
     let mut c = Ctx::new(m);
     c.run(start, 1)?;
+    c.set_reg(SI, g::TROOPS.wrapping_sub(Troop::SIZE));
     let (place, kind) = (c.reg(DI), c.reg(BX));
     let spare_at = SPARE_EQUIPMENT_COPY.wrapping_add(kind);
     for troop in Troop::all() {
@@ -2387,7 +2389,7 @@ pub fn lower_spare_by_movers(m: &mut Machine, start: u16) -> Result<(), Bail> {
     }
     let spare = c.byte(SPARE_EQUIPMENT_COPY + 1);
     let stays = spare.wrapping_sub(1) & 0x80 != 0;
-    c.run(0x804c, 8 + stays as u32)?;
+    c.run(0x804c, 7 + stays as u32)?;
     if !stays {
         c.set_byte(SPARE_EQUIPMENT_COPY + 1, spare - 1);
     }
@@ -2897,15 +2899,17 @@ fn troop_day_update_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
         let day_ = time::game_day(&mut c, 0x6e31)?;
         let place = Location(c.reg(DI));
         let ends = place.raid_ends(&mut c);
-        c.set_reg8(r8::AL, (day_ as u8).wrapping_sub(ends));
+        let left = (day_ as u8).wrapping_sub(ends);
         let over = troop_day::raid_over(day_ as u8, ends);
         super::rule_paths::hit(c.m, "troop day: raid over", over);
         super::rule_paths::hit(c.m, "troop day: raid going on", !over);
         if !over {
             c.run(0x6e31, 4)?;
+            c.set_reg8(r8::AL, left);
             return c.ret();
         }
         c.run(0x6e31, 7)?;
+        c.set_reg8(r8::AL, left);
         let (flags, kind) = troop_day::freed(place.flags(&mut c), place.kind(&mut c));
         place.set_flags(&mut c, flags);
         place.set_kind(&mut c, kind);
@@ -2919,9 +2923,9 @@ fn troop_day_update_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let day_ = time::game_day(&mut c, 0x6e51)?;
     let since = Troop(c.reg(SI)).day(&mut c);
     let restless = troop_day::restless(day_ as u8, since);
-    c.set_reg8(r8::AL, (day_ as u8).wrapping_sub(since));
     super::rule_paths::hit(c.m, "troop day: restless", restless);
     c.run(0x6e51, if restless { 5 } else { 3 })?;
+    c.set_reg8(r8::AL, (day_ as u8).wrapping_sub(since));
     if restless {
         ui::lower_motivation(&mut c, 1, 0x6e5d)?;
     }
@@ -5522,16 +5526,15 @@ fn job_spice_prospecting_frame(m: &mut Machine, start: u16) -> Result<(), Bail> 
         c.set_reg(AX, ax);
         return c.jump(entry::TROOP_SET_OUT);
     }
-    let ax = c.pop();
-    c.set_reg(AX, ax);
-    let st = ax as u8;
-    if st & 0x10 != 0 {
+    if c.pushed(0) & 0x10 != 0 {
         c.run(0x712d, 9)?;
         troop.set_word_0e(&mut c, 0x64);
+        c.restore(&[AX]);
         return c.ret();
     }
     c.run(0x712d, 10)?;
     troop.set_word_0e(&mut c, 0x64);
+    c.restore(&[AX]);
     c.set_reg8(r8::AL, 0x0e);
     c.jump(entry::CALL_29F0_F)
 }

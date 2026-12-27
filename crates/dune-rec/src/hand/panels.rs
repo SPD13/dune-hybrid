@@ -110,6 +110,7 @@ pub fn ui_draw_date_and_time_indicator(m: &mut Machine, start: u16) -> Result<()
     c.run(0x1a6b, 2)?;
     c.set_reg(BX, 0x16d);
     let mut day = c.reg(AX).wrapping_add(0x16d);
+    c.set_reg(AX, day);
     loop {
         let more = day.wrapping_sub(0x16d) >= 0x16d;
         c.run(0x1a70, 3)?;

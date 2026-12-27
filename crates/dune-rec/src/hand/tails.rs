@@ -1751,9 +1751,9 @@ fn new_day_frame(m: &mut Machine, start: u16) -> Result<(), Bail> {
             }
         }
         si = pure::add(W, si, 0x11);
-        c.set_reg(SI, si);
         let k = c.byte(si);
         c.run(0x1cd1, 3 + (k >= 0x14) as u32)?;
+        c.set_reg(SI, si);
         if k >= 0x14 {
             return c.ret();
         }
@@ -2505,13 +2505,12 @@ pub fn draw_map_place_panel(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let di = c.reg(DI);
     c.push(di);
     c.call(entry::CLEAR_MAP_HEADER, 0x5696)?;
-    let di = c.pop();
-    c.set_reg(DI, di);
+    let di = c.pushed(0);
+    c.run(0x5696, if di == 0 { 3 } else { 3 + 4 })?;
+    c.restore(&[DI]);
     if di == 0 {
-        c.run(0x5696, 3)?;
         return c.jump(entry::ZOOM_LEGEND);
     }
-    c.run(0x5696, 3 + 4)?;
     let bx = c.reg(BX);
     let bx = pure::add(W, bx, 0x62);
     c.set_reg(BX, bx);
