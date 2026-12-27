@@ -1,11 +1,15 @@
 #!/bin/sh
 # Lift seg000 and the three drivers into crates/dune-rec/src/generated*.rs,
-# then build the runner with and without the interpreter.
+# then build the runner with and without the interpreter (LIFT_ONLY=1: no
+# builds of it).
 #
 # Inputs, all in $LIFT_DATA (see common.sh):
 #   cov/*.txt            --coverage files (indirect targets, executed code)
 #   drivers/drv*/        driver images dumped with --dump-drivers; drv300 is
 #                        the main one, the others are forms rewritten at run time
+#   drivers/silent/      the driver the game loads for the music and the sound
+#                        when its command line names no sound card (walk.py's
+#                        games; --dump-drivers' sound.bin as silent.bin)
 #   drivers/forms/       more such forms, dumped by soak.sh (REC_DRIVER_FORMS)
 #   drivers/vga-rewritten.txt  graphics driver instructions rewritten at run
 #                        time that no dump shows rewritten (one hex offset a line)
@@ -45,5 +49,8 @@ drv graphics 334b 46 vga "drvE1 drvE10 drv70 drvA drvB drvC" --rewritten "$(past
 drv music 5ba1 7 music "drv70 drvA drvB drvC drvE10"
 drv sound 5635 8 sound "drv70 drvA drvB drvC drvE10" --entries 03ad,0591
 
+[ -f "$D/silent/silent.bin" ] && $LIFT --raw "$D/silent/silent.bin" --seg 5635 --slots 41 --name silent --out crates/dune-rec/src/generated_silent.rs
+
+[ -n "$LIFT_ONLY" ] && exit 0
 CARGO_TARGET_DIR=$HAND_TARGET cargo build --release -p runner
 CARGO_TARGET_DIR=$NOINT_TARGET cargo build --release -p runner --no-default-features

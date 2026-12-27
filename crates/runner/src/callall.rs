@@ -120,6 +120,12 @@ pub fn run_with(m: &mut Machine, main_loop: u16, calls: &[Call], call_ns: u64) {
             other => format!("{other:?}"),
         };
         println!("call-with {:04x}: {how} ({:.1} s)", c.entry, (m.now_ns() - t0) as f64 / 1e9);
+        // STATE_HASH=1: the state it left, as at the screenshots.
+        if std::env::var_os("STATE_HASH").is_some() {
+            m.hw.copy_owned();
+            println!("state after {:04x}: insn {} {} at {:04x}", c.entry, m.cpu.instructions, crate::state_hash(m), m.cpu.ip);
+            m.hw.poison_owned();
+        }
     }
     m.rec_drop_checks();
     m.load_state(&base).expect("call-with: restore");

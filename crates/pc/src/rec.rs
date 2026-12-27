@@ -295,6 +295,10 @@ struct Pending {
     cpu_instructions: u64,
 }
 
+/// The most lifted drivers known: several may be for the same slot of the
+/// game's (the one it loaded is found by its code).
+const MAX_DRIVERS: usize = 5;
+
 /// A lifted driver ([`Rec::with_driver`]).
 struct Driver {
     name: &'static str,
@@ -454,7 +458,7 @@ impl Rec {
             stretch_bails: Default::default(),
             generated_at: Default::default(),
             bail_at: vec![0; 0x10000],
-            returned: vec![0; 0x40000],
+            returned: vec![0; (MAX_DRIVERS + 1) << 16],
             stepped_op: vec![0; 256],
             interp_seg: vec![0; 0x10000],
             interp_at: std::collections::HashMap::new(),
@@ -517,7 +521,7 @@ impl Rec {
         seg_at: u16,
         code: (&'static [(u16, u16)], u64),
     ) -> Rec {
-        if routines.is_empty() || self.drivers.len() == 3 {
+        if routines.is_empty() || self.drivers.len() == MAX_DRIVERS {
             return self;
         }
         let mut table = vec![None; 0x10000];
@@ -633,6 +637,18 @@ impl Machine {
         }
     }
 
+    /// Without the interpreter, at an instruction with no Rust code: whether
+    /// it is in a driver not checked yet, which is the lifted one.
+    #[cfg(not(feature = "interp"))]
+    pub(crate) fn rec_driver_here(&mut self) -> bool {
+        let cs = self.cpu.sregs[CS];
+        if self.rec_space(cs).is_some() {
+            return false;
+        }
+        self.rec_driver_called(cs);
+        self.rec_space(cs).is_some()
+    }
+
     /// Diagnostics: each lifted driver's name, the segment the game's
     /// table holds, where its code was last verified (0: nowhere), and
     /// whether the code at the table's segment is the lifted one now.
@@ -672,11 +688,12 @@ impl Machine {
         Some(h)
     }
 
-    /// Whether a lifted driver is loaded in `mem` with other code than it
-    /// was lifted from.
+    /// Whether a driver is loaded in `mem` in a slot of the game's with
+    /// other code than any of those lifted for it.
     fn drivers_foreign(&self, mem: &[u8]) -> bool {
         let Some(rec) = &self.rec else { return false };
-        (0..rec.drivers.len()).any(|i| self.driver_hash(i, mem).is_some_and(|h| h != rec.drivers[i].code.1))
+        let lifted = |i: usize| self.driver_hash(i, mem).is_none_or(|h| h == rec.drivers[i].code.1);
+        (0..rec.drivers.len()).any(|i| !(0..rec.drivers.len()).any(|k| rec.drivers[k].seg_at == rec.drivers[i].seg_at && lifted(k)))
     }
 
     /// Whether any lifted driver's code differs between two memories.
@@ -2059,6 +2076,7 @@ impl Machine {
             return;
         }
         *runs += 1;
+        #[cfg_attr(not(feature = "interp"), allow(unused_mut))]
         let mut at = vec![ip];
         #[cfg(feature = "interp")]
         {

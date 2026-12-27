@@ -439,6 +439,11 @@ impl Machine {
         let step = match self.host_step() {
             Some(s) => s,
             None => {
+                // A run started inside a driver (a snapshot): not checked yet.
+                #[cfg(not(feature = "interp"))]
+                if self.rec_driver_here() {
+                    return Tooled::Again;
+                }
                 let (cs, ip, n0) = (self.cpu.sregs[CS], self.cpu.ip, self.cpu.instructions);
                 let s = self.cpu_step();
                 if let Some(r) = &mut self.rec {

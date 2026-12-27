@@ -14,7 +14,7 @@
 //! [`hand`] holds hand-written, readable ports; each replaces the generated
 //! routine with the same entry.
 //!
-//! `src/generated_{vga,music,sound}.rs`, when present, are the drivers the
+//! `src/generated_{vga,music,sound,silent}.rs`, when present, are the drivers the
 //! game loads, lifted from their segments (`dune-run --dump-drivers`, then
 //! `dune-lift --raw`): game-derived and git-ignored too.
 

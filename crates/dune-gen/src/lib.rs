@@ -51,10 +51,15 @@ driver!(has_generated_vga, generated_vga, "../../dune-rec/src/generated_vga.rs",
 driver!(has_generated_music, generated_music, "../../dune-rec/src/generated_music.rs", "music", 0x396f);
 driver!(has_generated_sound, generated_sound, "../../dune-rec/src/generated_sound.rs", "sound", 0x398b);
 
-/// The lifted drivers present (`src/generated_{vga,music,sound}.rs`), in
-/// the order of their code spaces (1, 2, ...).
+driver!(has_generated_silent, generated_silent, "../../dune-rec/src/generated_silent.rs", "silent sound", 0x398b);
+
+/// The lifted drivers present (`src/generated_{vga,music,sound,silent}.rs`),
+/// in the order of their code spaces (1, 2, ...). Without a sound card on
+/// its command line the game loads the same silent driver for the music
+/// and for the sound: it is a second one known for each of the two.
 pub fn drivers() -> Vec<Driver> {
-    [generated_vga(), generated_music(), generated_sound()].into_iter().flatten().collect()
+    let silent_music = generated_silent().map(|d| Driver { name: "silent music", seg_at: 0x396f, ..d });
+    [generated_vga(), generated_music(), generated_sound(), silent_music, generated_silent()].into_iter().flatten().collect()
 }
 
 #[cfg(has_generated)]

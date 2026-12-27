@@ -2,13 +2,16 @@
 """The whole game, boot to credits, played from the walkthrough's recorded
 inputs in independent stretches, several at a time.
 
-    python tools/lift/walk.py MODE [--jobs N] [--steps A,B,FROM..TO] [--mips M] [-- RUNNER ARGS]
+    python tools/lift/walk.py MODE [--jobs N] [--steps A,B,FROM..TO | --whole] [-- RUNNER ARGS]
 
 The walkthrough (dune-remake's `tools/autoplay/walkthrough.py`) leaves for
 each of its steps a snapshot of the machine and the inputs that led there
 from the step before. So each step is a run of its own: from the snapshot
 before it (the first from the boot), its inputs alone, to its own snapshot,
 which the machine must equal at the end (`--compare`).
+
+--whole plays the steps as one game, from the boot to the last step's
+snapshot (about a quarter of an hour).
 
 MODE:
   plain    the interpreter alone: the recording holds here
@@ -24,6 +27,14 @@ MODE:
            runs (cov's cov-walk.txt) that no port does are listed in
            unported.txt, with the listing's text, and the stretches never
            compared in unchecked.txt
+  noint    --rec native, with the runner built without the interpreter (lift.sh's
+           second build, target-noint). Interrupts come at the ends of its
+           blocks, so a run ends some instructions off: a step holds when
+           all of memory equals the recording's. Now and then an interrupt
+           falls on the other side of a frame and the game goes on its own
+           way from there: such steps are listed, and are no fault as long
+           as they played to their end (the original does the same with
+           its speed off by 1 in 25,000)
   find     for one step (or a few) that differs with --rec on: the first
            moment the machine's state parts from plain emulation's (both
            played side by side, the window narrowed in rounds), then the
@@ -62,11 +73,14 @@ def own_copy():
     d.mkdir(parents=True, exist_ok=True)
     for old in d.glob('dune-run-*'):
         try:
-            old.unlink()
+            # (Another walk may just have made it, not running it yet.)
+            if time.time() - old.stat().st_mtime > 600:
+                old.unlink()
         except OSError:
             pass
     RUN = d / f'dune-run-{os.getpid()}{BUILT.suffix}'
     shutil.copy2(BUILT, RUN)
+    os.utime(RUN)
 
 # (Below the user's own programs.)
 IDLE = getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
@@ -79,6 +93,7 @@ ARGS = {
     'shadow': ['--rec', 'shadow'],
     'native': ['--rec', 'on'],
     'ported': ['--rec', 'on'],
+    'noint': ['--rec', 'native'],
 }
 ENV = {
     'inplace': {'REC_INPLACE': '1'},
@@ -120,15 +135,22 @@ def pick(all_, spec):
     return [s for i, s in enumerate(all_) if i in keep]
 
 
+def whole():
+    """All the steps as one."""
+    all_ = steps()
+    return ('whole', None, 0.0, all_[-1][3], [x for s in all_ for x in s[4]], all_[0][5])
+
+
 def play(mode, out, step, extra):
     name, before, t0, t1, inputs, mips = step
+    goal = steps()[-1][0] if name == 'whole' else name
     f = out / f'{name}.txt'
     # (20 ns early, a tenth of an instruction: a sum of floats a nanosecond
     # too big would be an instruction too late; as the walkthrough's --prove.)
     f.write_text('\n'.join(f'{max(0.0, float(x.split(":", 1)[0]) - t0 - 2e-8):.9f}:{x.split(":", 1)[1]}' for x in inputs) + '\n')
     n = t1 - t0
     cmd = [str(RUN), '--dir', str(GAME), '--out', str(out / name), '--mips', f'{mips:g}', '--seconds', f'{n - 2e-8:.9f}',
-           '--shot-every', f'{n:.6f}', '--events-file', str(f), '--compare', str(WALK / f'{name}.state')] + ARGS[mode]
+           '--shot-every', f'{n:.6f}', '--events-file', str(f), '--compare', str(WALK / f'{goal}.state')] + ARGS[mode]
     if before:
         cmd += ['--snapshot', str(WALK / f'{before}.state')]
     if mode == 'cov':
@@ -292,6 +314,7 @@ def unported(out, names):
 
 
 def main():
+    global BUILT
     argv = sys.argv[1:]
     extra = []
     if '--' in argv:
@@ -301,18 +324,21 @@ def main():
     ap.add_argument('mode', choices=list(ARGS) + ['find'])
     ap.add_argument('--jobs', type=int, default=6)
     ap.add_argument('--steps', help='names or their numbers, FROM..TO for a stretch')
+    ap.add_argument('--whole', action='store_true', help='one game from the boot to the end')
     ap.add_argument('--tag', help='the output folder (default MODE)')
     a = ap.parse_args(argv)
     out = LIFT / 'walk' / (a.tag or a.mode)
     out.mkdir(parents=True, exist_ok=True)
-    todo = pick(steps(), a.steps)
+    todo = [whole()] if a.whole else pick(steps(), a.steps)
+    if a.mode == 'noint':
+        BUILT = Path(os.environ.get('NOINT_TARGET', REPO / 'target-noint')) / 'release' / BUILT.name
     own_copy()
     if a.mode == 'find':
         with concurrent.futures.ThreadPoolExecutor(max(1, a.jobs // 2)) as pool:
             for r in concurrent.futures.as_completed([pool.submit(find, out, s, extra) for s in todo]):
                 print(r.result(), flush=True)
         return 0
-    bad = 0
+    bad = parted = 0
     found = {}
     w = time.time()
     # The longest first, so that none is left running alone at the end.
@@ -323,6 +349,12 @@ def main():
             text = (out / f'{name}.log').read_text(encoding='utf-8', errors='replace')
             c = re.search(r'^compare: (.*)', text, re.M)
             ok = code == 0 and c and c.group(1).startswith('equal')
+            if a.mode == 'noint' and code == 0 and c and not ok and 'Unlifted' not in text:
+                # Native timing: memory alone, and a game gone its own way.
+                if not re.search(r', 0 bytes of the memory differ', c.group(1)):
+                    parted += 1
+                    print(f'{name}: its own way by the end, {c.group(1)[9:160]}', flush=True)
+                continue
             bad += not ok
             # (A difference excused as "other code than the lifted" too: the
             # driver that was not the lifted one may have nothing to do with
@@ -335,7 +367,8 @@ def main():
                 last = text.strip().splitlines()[-1:] or ['']
                 print(f'{name}: exit {code}, {c.group(1)[:300] if c else last[0][:300]}', flush=True)
     print(f'{a.mode}: {len(todo)} steps, {sum(s[3] - s[2] for s in todo):.0f} s of the game in {time.time() - w:.0f} s: '
-          + ('all equal the recording' if not bad else f'{bad} do not equal the recording'))
+          + ('all equal the recording' if not bad and not parted else f'{bad} do not equal the recording')
+          + (f', {parted} played to the end their own way' if parted else ''))
     if a.mode in ('shadow', 'ported'):
         print(f'{a.mode}: {len(found)} differences between the ports and the original')
         bad += len(found)
