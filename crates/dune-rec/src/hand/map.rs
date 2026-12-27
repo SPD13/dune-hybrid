@@ -2128,6 +2128,9 @@ pub fn unmark_pending_regions(m: &mut Machine, start: u16) -> Result<(), Bail> {
         return c.ret();
     }
     c.run(start, 5)?;
+    if super::world::checking() {
+        super::world::regions_unmarked(c.m);
+    }
     c.set_word(g::REGIONS_TO_UNMARK, 0);
     c.set_reg(AX, pend);
     c.call(entry::SAVE_REGS, 0x5591)?;

@@ -866,7 +866,6 @@ pub fn particles_spawn_variant(m: &mut Machine, start: u16) -> Result<(), Bail> 
         c.set_reg(SI, si);
         return c.ret();
     }
-    super::world::display_draw(c.m, bx);
     c.call(entry::RAND_BELOW, 0xc5fa)?;
     c.run(0xc5fa, 8)?;
     let ax = c.reg(AX);

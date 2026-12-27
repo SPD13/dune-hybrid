@@ -192,7 +192,8 @@ pub fn restore_regs(m: &mut Machine, start: u16) -> Result<(), Bail> {
 /// The game's linear congruential generator: seed = seed × `factor` + 1
 /// (mod 2^16); returns AL = the new seed's high byte, AH = byte 2 of the
 /// product. Flags from the `inc`.
-fn lcg(c: &mut Ctx, seed_at: u16, factor: u16) {
+fn lcg(c: &mut Ctx, seed_at: u16, factor: u16) -> u16 {
+    let before = c.word(seed_at);
     let dx = c.reg(DX);
     c.push(dx);
     let seed = c.word(seed_at);
@@ -205,6 +206,16 @@ fn lcg(c: &mut Ctx, seed_at: u16, factor: u16) {
     c.set_reg(AX, (dl as u16) << 8 | seed >> 8);
     let dx = c.pop();
     c.set_reg(DX, dx);
+    before
+}
+
+/// The draw just made noted for the check of the native rules, as the
+/// display's when it is (by where it returns to: `world::drew`).
+fn drew(c: &mut Ctx, which: u8, before: u16, seed_at: u16) {
+    if super::world::checking() {
+        let (after, ret) = (c.word(seed_at), c.word_in(SS, c.reg(SP)));
+        super::world::drew(c.m, which, before, after, ret);
+    }
 }
 
 /// `rand` (E3CC): the next random word (see [`lcg`]); DX kept.
@@ -220,6 +231,7 @@ pub fn rand(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.push(dx);
     c.run(0xe3cd, 1)?;
     let seed = c.word(g::RAND_SEED);
+    let before = seed;
     c.set_reg(AX, seed);
     c.run(0xe3d0, 3)?;
     c.mul16(0xcbd1);
@@ -233,6 +245,7 @@ pub fn rand(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_reg(AX, (dl as u16) << 8 | seed >> 8);
     let dx = c.pop();
     c.set_reg(DX, dx);
+    drew(&mut c, 0, before, g::RAND_SEED);
     c.ret()
 }
 
@@ -248,7 +261,8 @@ pub fn rand_masked(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0xe3b7)?;
     let mut c = Ctx::new(m);
     c.run(start, 11)?;
-    lcg(&mut c, g::RAND_MASKED_SEED, 0xe56d);
+    let before = lcg(&mut c, g::RAND_MASKED_SEED, 0xe56d);
+    drew(&mut c, 1, before, g::RAND_MASKED_SEED);
     let (ax, bx) = (c.reg(AX), c.reg(BX));
     let r = ax & bx;
     c.set_reg(AX, r);
@@ -290,6 +304,7 @@ pub fn rand_below(m: &mut Machine, start: u16) -> Result<(), Bail> {
     let mask = (0xffffu32 << bits) as u16 ^ 0xffff;
     // The draws, purely, to count them.
     let mut seed = c.word(g::RAND_BELOW_SEED);
+    let before = seed;
     let mut draws = 0;
     loop {
         draws += 1;
@@ -336,6 +351,7 @@ pub fn rand_below(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_reg(DX, dx);
     let cx = c.pop();
     c.set_reg(CX, cx);
+    drew(&mut c, 2, before, g::RAND_BELOW_SEED);
     c.ret()
 }
 

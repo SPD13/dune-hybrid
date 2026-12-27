@@ -66,6 +66,9 @@ fn timer_tick(c: &mut Ctx) -> Result<(), Bail> {
     c.run(0xef7a, 2 + wraps as u32 + 2 + if frozen { 0 } else { 2 + 4 * restart as u32 } + 1)?;
     if clock.tick() {
         c.set_reg(AX, clock.period);
+        if super::world::checking() {
+            super::world::clock_step(c.m);
+        }
     }
     clock.set(c);
     c.call(entry::PIT_TIMER_CALLBACK_MIDI, 0xefa2)

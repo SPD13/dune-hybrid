@@ -61,6 +61,7 @@ pub fn world(dir: &Path, save: &[u8]) -> Result<World, String> {
         *c = *c & !0x30 | s << 4;
     }
     let mut w = World {
+        display: Vec::new(),
         save: img,
         rand_seed: 0,
         rand_masked_seed: 0,

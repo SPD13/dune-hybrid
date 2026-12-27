@@ -537,8 +537,11 @@ pub fn shuffle_music_playlist(m: &mut Machine, start: u16) -> Result<(), Bail> {
         let t = pure::xor(W, t, cx);
         c.set_reg(AX, t);
         let s = c.word(g::RAND_BELOW_SEED);
-        let s = pure::add(W, s, t);
-        c.set_word(g::RAND_BELOW_SEED, s);
+        let mixed = pure::add(W, s, t);
+        c.set_word(g::RAND_BELOW_SEED, mixed);
+        if super::world::checking() {
+            super::world::display_seed(c.m, 2, s, mixed);
+        }
         c.call(entry::RAND_BELOW, 0xacd9)?;
         let cx = c.reg(CX).wrapping_sub(1);
         c.run(0xacd9, 5 + if cx == 0 { 2 } else { 0 })?;

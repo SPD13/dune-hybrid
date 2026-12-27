@@ -224,7 +224,9 @@ fn move_party_here(w: &mut World, dx: u16, bx: u16) {
 /// (`loc_03090`).
 fn place_panel(w: &mut World) -> Option<()> {
     if w.byte(0x4774) != 0 {
-        return nm("the place's panel in a sequence");
+        // In a sequence no list but the dialogue reset (`loc_098e6`).
+        w.set_word(FIRST_SPEAKER, 0);
+        return Some(());
     }
     let di = w.word(g::PLACE);
     w.set_word(g::NOTED_RECORD, di);
@@ -404,7 +406,16 @@ fn room_arrive(w: &mut World) -> Option<()> {
         return nm("the night attack at a Harkonnen place");
     }
     w.update::<Progress>(|t| t.talked_here = 0);
+    // The room drawn (`loc_037b2`) starts with the dialogue reset.
+    w.set_word(FIRST_SPEAKER, 0);
     scene(w)
+}
+
+/// `loc_02db1`: the room drawn anew where the player is: as
+/// [`room_arrive`], the scene's flags set, so that nobody speaks again.
+pub fn room_drawn(w: &mut World) -> Option<()> {
+    w.set_byte(SCENE_FLAGS, 0xff);
+    room_arrive(w)
 }
 
 /// `loc_035ad`: the scene of the room begins ([`room_arrive`]).

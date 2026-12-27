@@ -162,6 +162,8 @@ pub fn say_entry_next(w: &mut World, list: u16) -> Option<(bool, u16)> {
         }
         let high = w.byte(e.wrapping_add(2)).rotate_left(2) & 3;
         if condition(w, (high as u16) << 8 | cond as u16)? {
+            // The phrase laid out anew (`loc_089a0`): none to go on with.
+            w.set_word(conv::PHRASE_RESUME, 0);
             let last = entry_said(w, e)?;
             after_entry(w)?;
             return Some((true, if last { 0xffff } else { e.wrapping_add(4) }));

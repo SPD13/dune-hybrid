@@ -130,7 +130,7 @@ pub fn act(w: &mut World, a: &Action) -> Option<()> {
 /// the demand's day on by the rating and a random 0..3 (by the demands'
 /// count), the days left, no call waiting ([1158h]). First Duncan (record
 /// 1008h), who takes it, leaves the party when he is in it (bits 42h,
-/// `loc_040e6`). (The scene: display.)
+/// `loc_040e6`). The scene over (display), the room is drawn anew.
 pub fn ship(w: &mut World, amount: u16) -> Option<()> {
     let duncan = g::CHARACTERS + 0x10 * 3;
     let f = w.byte(duncan + 0x0f);
@@ -173,7 +173,7 @@ pub fn ship(w: &mut World, amount: u16) -> Option<()> {
     let d = (w.time() >> 4).wrapping_sub(w.word(g::SHIPMENT_DUE)).wrapping_neg();
     w.update::<Situation>(|s| s.shipment_days_left = d as u8);
     w.set_word(g::SHIPMENT_READY, 0);
-    Some(())
+    super::native_travel::room_drawn(w)
 }
 
 /// The built-in player (`--sim-policy`), on the same actions, before each

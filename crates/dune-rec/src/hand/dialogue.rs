@@ -2890,6 +2890,9 @@ fn phrase_goes_on(c: &mut Ctx, resume: u16, segment: u16) -> Result<(), Bail> {
     c.run(0x94f1, 1 + 3)?;
     let next = c.reg(SI);
     c.update_conversation(|t| t.pending = next);
+    if c.conversation().phrase_resume[0] == 0 && super::world::checking() {
+        super::world::phrase_over(c.m);
+    }
     fade_panel_tail(c.m)
 }
 
@@ -3963,6 +3966,9 @@ pub fn format_interpolated_string(m: &mut Machine, start: u16) -> Result<(), Bai
                 c.update_conversation(|t| t.phrase_resume[0] = si);
                 let ds = c.sreg(DS);
                 c.update_conversation(|t| t.phrase_resume[1] = ds);
+                if si != 0 && super::world::checking() {
+                    super::world::phrase_cut(c.m);
+                }
                 let sp = pure::add(W, sp, 0x32);
                 c.set_reg(SP, sp);
                 if !wait {

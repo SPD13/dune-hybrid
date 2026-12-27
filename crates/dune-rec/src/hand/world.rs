@@ -30,6 +30,7 @@ pub mod place {
     pub const FIRST_TROOP: u16 = 9;
     pub const FLAGS: u16 = 0x0a;
     pub const RADIUS: u16 = 0x0b;
+    pub const MAP_REGION: u16 = 0x10;
     pub const SPICE: u16 = 0x12;
     pub const EQUIPMENT: u16 = 0x14;
 }
@@ -77,6 +78,9 @@ pub struct World {
     pub extras: Vec<u8>,
     /// The planet's growth seed, a word of the code (CS:65B4h, not saved).
     pub growth_seed: u16,
+    /// The check's: the display's draws the rules have not come to yet
+    /// ([`Draw`]). Empty in a simulator.
+    pub display: Vec<Draw>,
     /// The condition scripts (CONDIT.HSQ where [AA72h] points: read-only).
     pub conditions: std::sync::Arc<Conditions>,
     /// The code segment's region the sequences' scripts are in
@@ -222,6 +226,7 @@ impl World {
                     (0..super::map_cells::CELLS as u32).map(|i| m.hw.peek((seg << 4) + i)).collect()
                 }
             },
+            display: Vec::new(),
             growth_seed: {
                 let cs = ((pc::LOAD_SEG as u32) << 4) + GROWTH_SEED as u32;
                 m.hw.peek(cs) as u16 | (m.hw.peek(cs + 1) as u16) << 8
@@ -317,8 +322,26 @@ impl World {
         self.set_nth(0, t);
     }
 
+    /// The display's draws from generator `which` that come before the
+    /// rules' next one: those made at the seed it now has ([`Draw`]).
+    fn display_draws(&mut self, which: u8) {
+        while let Some(k) = self.display.iter().position(|d| d.which == which) {
+            let seed = match which {
+                0 => &mut self.rand_seed,
+                1 => &mut self.rand_masked_seed,
+                _ => &mut self.rand_below_seed,
+            };
+            if *seed != self.display[k].before {
+                return;
+            }
+            *seed = self.display[k].after;
+            self.display.remove(k);
+        }
+    }
+
     /// `rand` (E3CCh): the next random word.
     pub fn rand(&mut self) -> u16 {
+        self.display_draws(0);
         let p = self.rand_seed as u32 * 0xcbd1;
         self.rand_seed = (p as u16).wrapping_add(1);
         ((p >> 16) as u16 & 0xff) << 8 | self.rand_seed >> 8
@@ -327,6 +350,7 @@ impl World {
     /// `rand_masked` (E3B7h): the second generator's word (factor E56Dh)
     /// ANDed with `mask`.
     pub fn rand_masked(&mut self, mask: u16) -> u16 {
+        self.display_draws(1);
         let p = self.rand_masked_seed as u32 * 0xe56d;
         self.rand_masked_seed = (p as u16).wrapping_add(1);
         (((p >> 16) as u16 & 0xff) << 8 | self.rand_masked_seed >> 8) & mask
@@ -337,6 +361,7 @@ impl World {
         if max == 0 {
             return 0;
         }
+        self.display_draws(2);
         let bits = 16 - max.leading_zeros();
         let mask = (0xffffu32 << bits) as u16 ^ 0xffff;
         loop {
@@ -372,7 +397,7 @@ impl World {
             }
         }
         for (k, (a, b)) in self.save.story.iter().zip(&other.save.story).enumerate() {
-            if a != b {
+            if a != b && !DISPLAY_BYTES.contains(&(k as u16)) {
                 let at = k as u16;
                 let wh = Which::ALL.iter().find(|w| at >= w.base() && at < w.end());
                 let var = super::variables::VARS.iter().find(|v| at >= v.at && at < v.at + v.len);
@@ -384,11 +409,25 @@ impl World {
                 add(format!("{place} (DS:{at:04x}) {a:02x} vs {b:02x}"));
             }
         }
-        let portrait = extra(0x47a4);
+        // The display's: bits 80h and 1 of the line's state (the portrait
+        // shown; the picture is no room of a place),
+        // bit 40h of the map view's mode (the next phrase goes over the
+        // map), the sky's palette shown, and in each of the latitude
+        // table's rows the globe's turn (its last word; the rules read the
+        // first two).
+        let (portrait, view, sky) = (extra(0x47a4), extra(0x46eb), extra(g::SKY_PALETTE_SHOWN));
+        let rows = extra(g::LATITUDE_TABLE);
         for (k, (a, b)) in self.extras.iter().zip(&other.extras).enumerate() {
-            // Bit 80h of the line's state: the portrait shown (display).
-            let (a, b) = if k == portrait { (&(a & 0x7f), &(b & 0x7f)) } else { (a, b) };
-            if a != b {
+            let display = if k == portrait {
+                0x81
+            } else if k == view {
+                0x40
+            } else if k == sky || (rows..rows + 0x318).contains(&k) && matches!((k - rows) % 8, 6 | 7) {
+                0xff
+            } else {
+                0
+            };
+            if (a ^ b) & !display != 0 {
                 let mut at = 0;
                 let mut left = k as u16;
                 for (o, len) in EXTRAS {
@@ -424,17 +463,63 @@ pub struct NativeChecks {
     pub pieces: Vec<(&'static str, u64, u64, u64)>,
     /// Per piece and reason, the cases the rules don't model.
     pub why: Vec<((&'static str, &'static str), u64)>,
-    /// The worlds the rules made, waiting for the original's to compare
-    /// (a stack: a checked piece may call another).
-    pub pending: Vec<Option<(&'static str, World)>>,
-    /// For each of these, the display's own draws of the third generator
-    /// meanwhile, as their bounds ([`display_draw`]).
-    pub display_draws: Vec<Vec<u16>>,
-    /// Deferrable pieces' worlds waiting for their next entry.
-    pub deferred: Vec<(&'static str, World)>,
+    /// The pieces the original is running (a stack: a checked piece may
+    /// call another).
+    pub pending: Vec<Pending>,
+    /// Deferrable pieces waiting for their next entry.
+    pub deferred: Vec<Pending>,
+    /// Pieces whose phrase was cut to fit the text box: the rules say it
+    /// whole, the original does what it brings about with its last page
+    /// ([`phrase_over`]).
+    pub cut: Vec<Pending>,
     /// The native simulation's state (`NATIVE_SIM`).
     pub sim: Sim,
 }
+
+/// A piece the original is running: the world it started with, and the
+/// rules to run on it once the original is through (what the display did
+/// meanwhile is known then: [`Draw`], the clock).
+pub struct Pending {
+    piece: &'static str,
+    world: World,
+    rules: Box<dyn FnOnce(&mut World) -> Option<()> + Send>,
+    /// The clock's interrupt gave the time a step meanwhile.
+    clock: bool,
+    /// And that step was run (a wait inside the piece goes round the main
+    /// loop's work): not the piece's own doing, so it can't be compared.
+    stepped: bool,
+    /// Its phrase was cut to fit the text box ([`NativeChecks::cut`]).
+    cut: bool,
+    /// The display drew a place's view, which takes the regions waiting to
+    /// be unmarked: the map's regions ([`regions_unmarked`]).
+    regions: Option<Vec<u8>>,
+}
+
+/// A random number the display drew (the rules leave the display out): the
+/// generator (0 `rand`, 1 `rand_masked`, 2 `rand_below`), its seed before
+/// and after. The rules take it where their own seed is the one before
+/// ([`World::display_draws`]), so their own draws fall where the
+/// original's do, whichever comes first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Draw {
+    which: u8,
+    before: u16,
+    after: u16,
+}
+
+/// Bytes of the story block only the display uses: the head's animation
+/// step ([E8h]), the flight's picture held ([11CAh]), the label of the
+/// action list's troop entry ([1248h], `build_action_list`).
+const DISPLAY_BYTES: [u16; 4] = [g::HEAD_ANIMATION_STEP, 0x11ca, g::PALACE_ROOM_8_LABEL, g::PALACE_ROOM_8_LABEL + 1];
+
+/// Where the display's draws return to: the main loop's and the input's
+/// wait's random bits (D84Eh, DDA3h), the creatures that cross a room
+/// (0B78h-0C6Ch), the figures' places in it (4FC6h), a sentence's words
+/// and parts (995Ch, 9F27h, 9A57h, 89E0h, 8DD6h), a head's idle picture (27D6h), an
+/// animated picture's first frame (C5FAh), the voices' order (ACCBh,
+/// ACD9h), the videos' alternate (C89Ah).
+const DISPLAY_DRAWS: [u16; 17] =
+    [0xd84e, 0xdda3, 0x0b78, 0x0b89, 0x0c5b, 0x0c6c, 0x4fc6, 0x995c, 0x89e0, 0x8dd6, 0x27d6, 0xc5fa, 0xaccb, 0xacd9, 0xc89a, 0x9f27, 0x9a57];
 
 /// The registers a piece is entered with (its arguments).
 #[derive(Clone, Copy, Debug)]
@@ -465,7 +550,7 @@ pub fn checked(
     start: u16,
     entry: u16,
     piece: &'static str,
-    rules: impl FnOnce(&mut World, Regs) -> Option<()>,
+    rules: impl FnOnce(&mut World, Regs) -> Option<()> + Send + 'static,
     frame: impl FnOnce(&mut Machine, u16) -> Result<(), super::Bail>,
 ) -> Result<(), super::Bail> {
     if start != entry || !checking() {
@@ -473,17 +558,10 @@ pub fn checked(
     }
     deferred_compare(m, piece);
     let regs = Regs::of(m);
-    before(m, piece, |w| rules(w, regs));
+    before(m, piece, move |w| rules(w, regs));
     let r = frame(m, start);
     after(m, r.is_ok());
     r
-}
-
-/// The pieces whose original plays a scene (frames waited, a voice) that
-/// draws from the random generators: their random state is fed (the
-/// rules' own draws still show in what they decide).
-fn scene_draws(piece: &str) -> bool {
-    piece == "ship spice"
 }
 
 /// The pieces whose original may give up to the interpreter and be
@@ -493,26 +571,101 @@ fn deferrable(piece: &str) -> bool {
     piece == "sequence step"
 }
 
-/// At a deferrable piece's entry: the rules' world kept from its last
-/// call the original gave up on, compared with the machine's now (the
-/// random state the display drew meanwhile fed).
+/// At a deferrable piece's entry: its last call, that the original gave up
+/// on, compared with the machine now.
 fn deferred_compare(m: &mut Machine, piece: &'static str) {
     let n = &mut super::native::native(m).native_checks;
-    let Some(k) = n.deferred.iter().position(|e| e.0 == piece) else {
+    if let Some(k) = n.deferred.iter().position(|e| e.piece == piece) {
+        let p = n.deferred.remove(k);
+        compare(m, p, " (deferred)");
+    }
+}
+
+/// A piece not checked, counted by the reason.
+fn why(m: &mut Machine, piece: &'static str, why: &'static str) {
+    let n = &mut super::native::native(m).native_checks.why;
+    match n.iter_mut().find(|e| e.0 == (piece, why)) {
+        Some(e) => e.1 += 1,
+        None => n.push(((piece, why), 1)),
+    }
+}
+
+/// The regions waiting are about to be unmarked, for a place's view drawn:
+/// the map's regions (the sheet loaded now, resource 3Ah) kept for the
+/// rule ([`super::native_raids::unmark_pending_regions`]).
+pub fn regions_unmarked(m: &mut Machine) {
+    if super::native::native(m).native_checks.pending.is_empty() {
         return;
-    };
-    let (_, mut want) = n.deferred.remove(k);
+    }
+    let at = ((peek_word(m, g::SPRITE_SHEET + 2) as u32) << 4) + peek_word(m, g::SPRITE_SHEET) as u32;
+    let regions: Vec<u8> = (0..0xc5f9).map(|k| m.hw.peek(at + k)).collect();
+    for p in &mut super::native::native(m).native_checks.pending {
+        p.regions = Some(regions.clone());
+    }
+}
+
+/// The phrase just laid out was cut to fit the text box.
+pub fn phrase_cut(m: &mut Machine) {
+    for p in &mut super::native::native(m).native_checks.pending {
+        p.cut = true;
+    }
+}
+
+/// The last page of a phrase cut to fit the box was shown and the entry's
+/// action run: the pieces that began it compared now.
+pub fn phrase_over(m: &mut Machine) {
+    for p in std::mem::take(&mut super::native::native(m).native_checks.cut) {
+        compare(m, p, " (its last page)");
+    }
+}
+
+/// The rules run on the world `p` started with, and compared with the
+/// machine's now.
+fn compare(m: &mut Machine, p: Pending, deferred: &str) {
+    let Pending { piece, world: mut want, rules, clock, stepped, cut, regions } = p;
+    WHY.with(|c| c.set(""));
+    if stepped && piece != "time step" {
+        WHY.with(|c| c.set("the clock's own time step meanwhile"));
+    }
+    if !WHY.with(|c| c.get()).is_empty() || rules(&mut want).is_none() {
+        let reason = WHY.with(|c| c.get());
+        why(m, piece, if reason.is_empty() { "?" } else { reason });
+        return count(m, piece, 2);
+    }
+    if let Some(regions) = regions {
+        super::native_raids::unmark_pending_regions(&mut want, &regions);
+    }
     let got = World::from_machine(m);
-    want.save.story[0..2].copy_from_slice(&got.save.story[0..2]);
-    (want.rand_seed, want.rand_masked_seed, want.rand_below_seed) = (got.rand_seed, got.rand_masked_seed, got.rand_below_seed);
-    // The hovered item's blink goes on meanwhile.
-    want.set_byte(g::BLINK_PHASE, got.byte(g::BLINK_PHASE));
+    // The display's draws after the rules' last; the random bits [0] are
+    // one of them.
+    if want.display.iter().any(|d| d.which == 0) {
+        want.save.story[0..2].copy_from_slice(&got.save.story[0..2]);
+    }
+    for which in 0..3 {
+        want.display_draws(which);
+    }
+    // Between the player's clicks the hovered item's blink goes on, and the
+    // interpreter, once the original gave up, draws numbers nobody notes.
+    if deferred == " (deferred)" {
+        want.set_byte(g::BLINK_PHASE, got.byte(g::BLINK_PHASE));
+        want.save.story[0..2].copy_from_slice(&got.save.story[0..2]);
+        (want.rand_seed, want.rand_masked_seed, want.rand_below_seed) = (got.rand_seed, got.rand_masked_seed, got.rand_below_seed);
+    }
+    // The list's next entry pending: the caller's, between the pages.
+    if cut && piece == "dialogue step" {
+        want.set_word(0x47ba, got.word(0x47ba));
+    }
+    if clock {
+        want.save.story[2..4].copy_from_slice(&got.save.story[2..4]);
+        want.save.day = got.save.day;
+        want.set_byte(g::CLOCK_STEPS_PENDING, got.byte(g::CLOCK_STEPS_PENDING));
+    }
     count(m, piece, 0);
     let d = want.differences(&got, 8);
     if d.is_empty() {
         count(m, piece, 1);
-    } else {
-        eprintln!("native {piece} (deferred) at time {:04x}: the rules' world vs the original's: {}", got.time(), d.join("; "));
+    } else if std::env::var("NATIVE_TRACE").is_ok() || super::native::native(m).native_checks.pieces.iter().find(|p| p.0 == piece).is_some_and(|p| p.1 - p.2 <= 8) {
+        eprintln!("native {piece}{deferred} at time {:04x}: the rules' world vs the original's: {}", got.time(), d.join("; "));
     }
 }
 
@@ -556,26 +709,23 @@ fn count(m: &mut Machine, piece: &'static str, what: usize) {
     }
 }
 
-/// Before the original runs `piece`: the rules run on the machine's
-/// world (`None`: they can't), kept to compare at [`after`].
-pub fn before(m: &mut Machine, piece: &'static str, rules: impl FnOnce(&mut World) -> Option<()>) {
-    let mut w = World::from_machine(m);
-    WHY.with(|c| c.set(""));
-    let ran = rules(&mut w).is_some();
-    if !ran {
-        let why = WHY.with(|c| c.get());
-        let why = if why.is_empty() { "?" } else { why };
-        let n = &mut super::native::native(m).native_checks.why;
-        match n.iter_mut().find(|e| e.0 == (piece, why)) {
-            Some(e) => e.1 += 1,
-            None => n.push(((piece, why), 1)),
+/// Before the original runs `piece`: the machine's world, and the rules
+/// to run on it at [`after`].
+pub fn before(m: &mut Machine, piece: &'static str, rules: impl FnOnce(&mut World) -> Option<()> + Send + 'static) {
+    let world = World::from_machine(m);
+    let checks = &mut super::native::native(m).native_checks;
+    if piece == "time step" {
+        for p in checks.pending.iter_mut().chain(&mut checks.deferred).chain(&mut checks.cut) {
+            p.stepped |= p.clock;
         }
     }
-    let checks = &mut super::native::native(m).native_checks;
-    checks.pending.push(ran.then_some((piece, w)));
-    checks.display_draws.push(Vec::new());
-    if !ran {
-        count(m, piece, 2);
+    // Another line instead of the last one's next page: that one's effects
+    // never came.
+    let dropped = if piece == "dialogue step" { std::mem::take(&mut checks.cut).len() } else { 0 };
+    checks.pending.push(Pending { piece, world, rules: Box::new(rules), clock: false, stepped: false, cut: false, regions: None });
+    for _ in 0..dropped {
+        why(m, "dialogue step", "a phrase left before its last page");
+        count(m, "dialogue step", 2);
     }
 }
 
@@ -583,46 +733,42 @@ pub fn before(m: &mut Machine, piece: &'static str, rules: impl FnOnce(&mut Worl
 /// to the interpreter): its world compared with the rules'.
 pub fn after(m: &mut Machine, done: bool) {
     let checks = &mut super::native::native(m).native_checks;
-    let drawn = checks.display_draws.pop().unwrap_or_default();
-    if let Some(outer) = checks.display_draws.last_mut() {
-        outer.extend_from_slice(&drawn);
-    }
-    let Some(Some((piece, mut want))) = checks.pending.pop() else {
+    let Some(p) = checks.pending.pop() else {
         return;
     };
-    for max in drawn {
-        want.rand_below(max);
-    }
-    if !done {
-        if deferrable(piece) {
-            super::native::native(m).native_checks.deferred.push((piece, want));
-        } else {
-            count(m, piece, 2);
-        }
-        return;
-    }
-    let got = World::from_machine(m);
-    if scene_draws(piece) {
-        want.save.story[0..2].copy_from_slice(&got.save.story[0..2]);
-        (want.rand_seed, want.rand_masked_seed, want.rand_below_seed) = (got.rand_seed, got.rand_masked_seed, got.rand_below_seed);
-    }
-    count(m, piece, 0);
-    let d = want.differences(&got, 8);
-    if d.is_empty() {
-        count(m, piece, 1);
-    } else if std::env::var("NATIVE_TRACE").is_ok() || super::native::native(m).native_checks.pieces.iter().find(|p| p.0 == piece).is_some_and(|p| p.1 - p.2 <= 3) {
-        eprintln!("native {piece} at time {:04x}: the rules' world vs the original's: {}", got.time(), d.join("; "));
+    if done && p.cut {
+        super::native::native(m).native_checks.cut.push(p);
+    } else if done {
+        compare(m, p, "");
+    } else if deferrable(p.piece) {
+        super::native::native(m).native_checks.deferred.push(p);
+    } else {
+        count(m, p.piece, 2);
     }
 }
 
-/// The display drew a random number up to `max` from the third generator
-/// (an animated picture put on the map starts at a frame of its own): the
-/// rules leave the display out, so the check draws it for them.
-pub fn display_draw(m: &mut Machine, max: u16) {
-    if checking() {
-        if let Some(d) = super::native::native(m).native_checks.display_draws.last_mut() {
-            d.push(max);
-        }
+/// A random number drawn from generator `which`, the call returning to
+/// `ret`: noted for the pieces running, if the display's.
+pub fn drew(m: &mut Machine, which: u8, before: u16, after: u16, ret: u16) {
+    if DISPLAY_DRAWS.contains(&ret) {
+        display_seed(m, which, before, after);
+    }
+}
+
+/// The display changed the seed of generator `which`.
+pub fn display_seed(m: &mut Machine, which: u8, before: u16, after: u16) {
+    let checks = &mut super::native::native(m).native_checks;
+    for p in checks.pending.iter_mut().chain(&mut checks.deferred).chain(&mut checks.cut) {
+        p.world.display.push(Draw { which, before, after });
+    }
+}
+
+/// The clock's interrupt gave the time a step: the pieces running carry on
+/// with it as the display's.
+pub fn clock_step(m: &mut Machine) {
+    let checks = &mut super::native::native(m).native_checks;
+    for p in checks.pending.iter_mut().chain(&mut checks.deferred).chain(&mut checks.cut) {
+        p.clock = true;
     }
 }
 

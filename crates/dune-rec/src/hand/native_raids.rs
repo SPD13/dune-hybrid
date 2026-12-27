@@ -202,6 +202,36 @@ fn garrison(w: &mut World, p: u16) -> Option<()> {
     Some(())
 }
 
+/// `loc_05584`: the regions waiting to be unmarked ([115Ah], bit 0 region
+/// 1) taken: one with no place left that counts ([`skipped`]) has the full
+/// growth (state 30h) of its places' map regions (their byte 10h; region 7
+/// also 42h) set back to 20h. `regions`: the map region of each cell
+/// (resource 3Ah). The original does it when the view of a place is next
+/// drawn (`loc_0542f`), which the simulator doesn't have: it leaves the
+/// marks waiting.
+pub fn unmark_pending_regions(w: &mut World, regions: &[u8]) -> Option<()> {
+    let marks = w.word(g::REGIONS_TO_UNMARK);
+    w.set_word(g::REGIONS_TO_UNMARK, 0);
+    let places = super::native_day::places(w)?;
+    for region in 1..=12u8 {
+        let its: Vec<u16> = places.iter().copied().filter(|&p| w.byte(p) == region).collect();
+        if marks & harkonnen::region_mark(region) == 0 || its.iter().any(|&p| !super::native_day::skipped(w, p)) {
+            continue;
+        }
+        let mut areas: Vec<u8> = its.iter().map(|&p| w.byte(p + place::MAP_REGION)).collect();
+        if region == 7 {
+            areas.push(0x42);
+        }
+        for (k, area) in regions.iter().enumerate() {
+            let cell = w.cell(k as u16);
+            if *area != 0 && areas.contains(area) && cell & 0x30 == 0x30 {
+                w.set_cell(k as u16, cell & !0x10);
+            }
+        }
+    }
+    Some(())
+}
+
 /// `loc_07443`: the place raided: radius 5 and its circle (state 20h),
 /// the raid's end (two days on, byte 0Bh), 4 charisma, a point of
 /// motivation for all, flag 08h, its region to unmark, your troops there
