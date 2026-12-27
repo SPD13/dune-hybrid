@@ -501,7 +501,7 @@ pub fn discover(w: &mut World, p: u16) -> Option<()> {
     Some(())
 }
 
-/// The speakers by number (`characters::who`).
+/// The speakers by number (`characters::character_id`).
 const JESSICA: u16 = 1;
 const THUFIR: u16 = 2;
 const DUNCAN: u16 = 3;

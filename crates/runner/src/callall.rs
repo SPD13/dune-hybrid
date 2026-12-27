@@ -79,7 +79,7 @@ impl Call {
 }
 
 /// `--call-with`: each call once, from the main-loop top, as `run` does.
-pub fn run_with(m: &mut Machine, main_loop: u16, calls: &[Call], call_ns: u64) {
+pub fn run_with(m: &mut Machine, main_loop: u16, calls: &[Call], call_ns: u64, out: Option<&std::path::Path>) {
     m.break_at = Some((LOAD_SEG, main_loop));
     let r = m.run_until(m.now_ns() + 10_000_000_000);
     m.break_at = None;
@@ -88,7 +88,7 @@ pub fn run_with(m: &mut Machine, main_loop: u16, calls: &[Call], call_ns: u64) {
         return;
     }
     let base = m.save_state();
-    for c in calls {
+    for (i, c) in calls.iter().enumerate() {
         m.load_state(&base).expect("call-with: restore");
         if let Some(f) = m.native_restored {
             f(m);
@@ -120,6 +120,12 @@ pub fn run_with(m: &mut Machine, main_loop: u16, calls: &[Call], call_ns: u64) {
             other => format!("{other:?}"),
         };
         println!("call-with {:04x}: {how} ({:.1} s)", c.entry, (m.now_ns() - t0) as f64 / 1e9);
+        // The screen it left.
+        if let Some(dir) = out {
+            let mut rgb = vec![0u8; 320 * 200 * 3];
+            m.screen_rgb(&mut rgb);
+            crate::write_png(&dir.join(format!("call-{i:02}-{:04x}.png", c.entry)), &rgb);
+        }
         // STATE_HASH=1: the state it left, as at the screenshots.
         if std::env::var_os("STATE_HASH").is_some() {
             m.hw.copy_owned();

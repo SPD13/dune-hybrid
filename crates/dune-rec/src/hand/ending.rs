@@ -32,8 +32,8 @@ pub fn next_scene(m: &mut Machine, start: u16) -> Result<(), Bail> {
 }
 
 /// `loc_01498`: the script at CS:SI started (its room and first steps),
-/// the head's animation and the speakers' gauges cleared, then Jessica's
-/// head in the corner ([`super::tails::jessica_in_the_corner`]).
+/// the head's animation and the speakers' gauges cleared, then Chani's
+/// head and Paul's ([`super::tails::chani_beside_paul`]).
 pub fn next_scene_drawn(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x1498)?;
     let mut c = Ctx::new(m);
@@ -44,11 +44,11 @@ pub fn next_scene_drawn(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.set_word(g::SPEAKER_SLOTS, 0xffff);
     c.call(entry::DRAW_GAUGES, 0x14a9)?;
     c.run(0x14a9, 1)?;
-    c.jump(entry::JESSICA_IN_THE_CORNER)
+    c.jump(entry::CHANI_BESIDE_PAUL)
 }
 
 /// `loc_014ac`: the ending's first picture: sprites 0 to 2 of its
-/// resource, one over the other, and Jessica's head in the corner.
+/// resource, one over the other, and Chani's head and Paul's.
 pub fn draw_first_picture(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x14ac)?;
     let mut c = Ctx::new(m);
@@ -68,7 +68,7 @@ pub fn draw_first_picture(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.run(0x14c3, 1)?;
     c.call(entry::DROP_DIALOGUE_TEXT, 0x14c6)?;
     c.run(0x14c6, 1)?;
-    c.jump(entry::JESSICA_IN_THE_CORNER)
+    c.jump(entry::CHANI_BESIDE_PAUL)
 }
 
 /// `loc_0157e` called ([`gfx::gfx_zero_block`]): `colours` bytes of the
@@ -85,7 +85,8 @@ fn to_black(c: &mut Ctx, steps: u8, first: u16, colours: u16, gradual: u16, ret:
 /// `loc_014c9`, step 14h: the ending's last pictures. The blinking
 /// stopped and the scene faded out; the first picture
 /// ([`draw_first_picture`]) faded in; the text dropped, the rectangle
-/// 1470h filled and sprite 3 brought in by transition 22h for 12Ch ticks;
+/// 1470h filled and sprite 3 (the red hawk's head, sliding down over the
+/// two) brought in by transition 22h for 12Ch ticks;
 /// sprite 4 (THE END) faded in over it, and the blinking back on.
 pub fn last_pictures(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x14c9)?;
@@ -248,8 +249,9 @@ fn credits_picture(c: &mut Ctx) -> Result<(), Bail> {
 
 // --- The credits' pictures ------------------------------------------------
 
-/// `loc_015b7`: the game's title: sprite 5 of the ending's pictures.
-pub fn credits_title(m: &mut Machine, start: u16) -> Result<(), Bail> {
+/// `loc_015b7`: the heading of the credits' cast ("with (in order of
+/// Appearance)"): sprite 5 of the ending's pictures.
+pub fn credits_cast_heading(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x15b7)?;
     let mut c = Ctx::new(m);
     c.run(start, 2)?;

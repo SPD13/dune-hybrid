@@ -12,6 +12,7 @@
 //! pictures, the heads, the music) is left out, but what drawing a room
 //! does to the world is kept ([`room_drawn`]: a new scene begins).
 
+use super::characters::character_id as who;
 use super::native_travel::room_drawn;
 use super::world::{nm, World};
 
@@ -28,8 +29,6 @@ const CLOCK_STOPPED: u16 = 0x2788;
 const TALKER: u16 = 0x47c4;
 const TWO_HEADS: u16 = 0x47c3;
 const LINE_STATE: u16 = 0x47a4;
-/// The head in the corner of the ending's pictures.
-const CORNER_HEAD: u16 = 0x2d;
 /// The sky's palette shown ([46E0h]).
 const SKY: u16 = 0x46e0;
 
@@ -163,21 +162,21 @@ pub fn sequence_step(w: &mut World) -> Option<()> {
             // `loc_01474`: `ret`: it waits for the next click.
             8 => return Some(()),
             // `loc_0148d`: the ending's next room, as op 0 with the ops
-            // after it, brought in by a transition; Jessica's head in the
-            // corner; it waits.
+            // after it, brought in by a transition; Chani's head and
+            // Paul's; it waits.
             0x12 => {
                 set_room(w, si)?;
                 sequence_step(w)?;
                 w.update::<super::situation::Situation>(|t| t.head_animation_step = 0);
                 w.set_word(super::globals::SPEAKER_SLOTS, 0xffff);
-                w.set_word(TALKER, CORNER_HEAD);
+                w.set_word(TALKER, who::PAUL_HEAD);
                 w.set_byte(TWO_HEADS, w.byte(TWO_HEADS).wrapping_add(1));
                 return Some(());
             }
             // `loc_014c9`: the ending's last pictures, the first with
-            // Jessica's head again, then without; it waits.
+            // the two heads again, then without; it waits.
             0x14 => {
-                w.set_word(TALKER, CORNER_HEAD);
+                w.set_word(TALKER, who::PAUL_HEAD);
                 w.set_byte(TWO_HEADS, 0);
                 return Some(());
             }

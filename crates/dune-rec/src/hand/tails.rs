@@ -116,7 +116,7 @@ pub fn intro_paul_on_red_background(m: &mut Machine, start: u16) -> Result<(), B
     c.run(0x07f4, 2)?;
     sprites::draw_icons(&mut c, 0x1526, 0x07fa)?;
     c.run(0x07fa, 1)?;
-    c.jump(entry::HEAD_IN_THE_SKY)
+    c.jump(entry::PAULS_HEAD)
 }
 
 /// `ui_click_room_left` (3F24): BP 4 (left), then `ui_click_move_room`.
@@ -722,11 +722,12 @@ pub fn load_language_phrases(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.jump(entry::LOAD_SECOND_PHRASES)
 }
 
-/// `sub_0ed0`: the palace plan's screen: sheet 3Bh's palette
+/// `sub_0ed0`: the palace's mirror (restart, load, save, exit, look
+/// away): sheet 3Bh's palette
 /// (`loc_0c2f2`) and sprite 1, `loc_00f08`, its sprite 2 at 0,0, the
 /// frieze, the panel's buttons 1D1Eh (`loc_0d72b`), `loc_098f5`,
 /// [1C06h] 80h; then the screen pushed (BP 20C2h, BX EB9h: D338h).
-pub fn open_palace_plan_overview(m: &mut Machine, start: u16) -> Result<(), Bail> {
+pub fn open_mirror(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x0ed0)?;
     let mut c = Ctx::new(m);
     c.run(0x0ed0, 2)?;
@@ -735,7 +736,7 @@ pub fn open_palace_plan_overview(m: &mut Machine, start: u16) -> Result<(), Bail
     c.set_reg(AX, 1);
     c.call(entry::DRAW_SPRITE_CLOBBERING_BX_DX, 0x0edb)?;
     c.run(0x0edb, 1)?;
-    c.call(entry::DRAW_JESSICA_ON_PALACE_PLAN, 0x0ede)?;
+    c.call(entry::DRAW_HEADS_IN_MIRROR, 0x0ede)?;
     c.run(0x0ede, 2)?;
     resources::open_resource(&mut c, 0x3b, 0x0ee4)?;
     c.run(0x0ee4, 4)?;
@@ -1180,7 +1181,7 @@ pub fn book_next_page(m: &mut Machine, start: u16) -> Result<(), Bail> {
 
 /// `sub_941d`: a click in the dialogue: with the communication device
 /// active ([47A9h]) on at 2993h; else after `loc_0d41b`, by the screen
-/// BP: the palace plan's (20C2h) closed (`loc_0d2ea`, 0EB9h); the
+/// BP: the mirror's (20C2h) closed (`loc_0d2ea`, 0EB9h); the
 /// book's (with [11C9h] & 3, unless [11CAh]) at 4AADh; with a dialogue
 /// open ([479Eh]) `loc_0d2e2`; else the room redrawn (`draw_room_game_screen`,
 /// BX and DX kept) and the click handled (`loc_09215`).
@@ -1198,7 +1199,7 @@ pub fn dialogue_area_click(m: &mut Machine, start: u16) -> Result<(), Bail> {
         c.run(0x942a, 3)?;
         c.call(entry::LEAVE_SCREEN, 0x9433)?;
         c.run(0x9433, 1)?;
-        return c.jump(entry::LEAVE_PALACE_PLAN);
+        return c.jump(entry::LOOK_AWAY_FROM_MIRROR);
     }
     let f = c.travel().screen_kind;
     let g = c.travel().held;
@@ -1223,25 +1224,26 @@ pub fn dialogue_area_click(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.jump(entry::DIALOGUE_CLICK)
 }
 
-/// `loc_00f08`: without [10h] bit 7 on at 0960h; else Jessica's head
+/// `loc_00f08`: the heads in the mirror. Paul's alone (0960h) without
+/// [10h] bit 7, Chani in the party; else Chani's head
 /// (7: `setup_lip_sync_data_from_current`, [478Ch] 0, 0Fh lower),
 /// `loc_0978e`, `loc_0998e`, [22A6h] none, [47C3h] up, [47C6h] 1,
 /// `loc_0c412`, then 0965h with DX 2Dh.
-pub fn draw_jessica_on_palace_plan(m: &mut Machine, start: u16) -> Result<(), Bail> {
+pub fn draw_heads_in_mirror(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x0f08)?;
     let mut c = Ctx::new(m);
     let f = c.progress().party;
     if f & 0x80 == 0 {
         c.run(0x0f08, 3)?;
-        return c.jump(entry::HEAD_IN_THE_SKY);
+        return c.jump(entry::PAULS_HEAD);
     }
     c.run(0x0f08, 2)?;
-    jessica_in_the_corner(c.m, 0x0f13)
+    chani_beside_paul(c.m, 0x0f13)
 }
 
-/// `loc_00f13`: Jessica's head (character 7) before the picture drawn,
-/// lowered, as the second of two; then [`head_2d`] beside her.
-pub fn jessica_in_the_corner(m: &mut Machine, start: u16) -> Result<(), Bail> {
+/// `loc_00f13`: Chani's head (character 7) before the picture drawn,
+/// lowered, as the second of two; then Paul's ([`pauls_head_at`]) beside her.
+pub fn chani_beside_paul(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x0f13)?;
     let mut c = Ctx::new(m);
     c.run(0x0f13, 1)?;
@@ -1266,7 +1268,7 @@ pub fn jessica_in_the_corner(m: &mut Machine, start: u16) -> Result<(), Bail> {
     c.call(entry::COPY_ACTIVE_FRAMEBUFFER_TO_FRAMEBUFFER_2, 0x0f42)?;
     c.run(0x0f42, 2)?;
     c.set_reg(DX, 0x2d);
-    c.jump(entry::HEAD_2D)
+    c.jump(entry::PAULS_HEAD_AT)
 }
 
 /// `loc_01707`: the intro script's next step. On the screen 1FAEh a
@@ -2736,37 +2738,38 @@ pub fn play_intro_scene(m: &mut Machine, start: u16) -> Result<(), Bail> {
 }
 
 /// `loc_0095d`: the sky and sheet 2Dh ([`intro_draw_sky_and_sheet_2d`]),
-/// then [`head_in_the_sky`].
+/// then [`pauls_head`].
 pub fn intro_sky_with_head(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x095d)?;
     let mut c = Ctx::new(m);
     c.run(start, 1)?;
     c.call(entry::INTRO_DRAW_SKY_AND_SHEET_2D, 0x0960)?;
-    head_in_the_sky(c.m, 0x0960)
+    pauls_head(c.m, 0x0960)
 }
 
 /// `loc_00960`: the picture drawn kept as the background, then
-/// [`head_2d`] at the left (DX 0).
-pub fn head_in_the_sky(m: &mut Machine, start: u16) -> Result<(), Bail> {
+/// [`pauls_head_at`] at the left (DX 0).
+pub fn pauls_head(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x0960)?;
     let mut c = Ctx::new(m);
     c.run(start, 1)?;
     c.call(entry::COPY_ACTIVE_FRAMEBUFFER_TO_FRAMEBUFFER_2, 0x0963)?;
     c.run(0x0963, 1 + 2)?;
     c.set_reg(DX, 0);
-    head_2d_shown(&mut c)
+    pauls_head_shown(&mut c)
 }
 
-/// `loc_00965`: talking head 2Dh, DX to the right, before the picture.
-pub fn head_2d(m: &mut Machine, start: u16) -> Result<(), Bail> {
+/// `loc_00965`: Paul's talking head (2Dh), DX to the right, before the
+/// picture.
+pub fn pauls_head_at(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x0965)?;
     let mut c = Ctx::new(m);
     c.run(start, 2)?;
-    head_2d_shown(&mut c)
+    pauls_head_shown(&mut c)
 }
 
-/// [`head_2d`] past its first two instructions (in the caller's `run`).
-fn head_2d_shown(c: &mut Ctx) -> Result<(), Bail> {
+/// [`pauls_head_at`] past its first two instructions (in the caller's `run`).
+fn pauls_head_shown(c: &mut Ctx) -> Result<(), Bail> {
     c.set_reg8(r8::AL, 0x2d);
     c.call(entry::SETUP_INTRO_TALKING_HEAD, 0x096a)?;
     c.run(0x096a, 2)?;
@@ -2774,10 +2777,10 @@ fn head_2d_shown(c: &mut Ctx) -> Result<(), Bail> {
     c.jump(entry::REDRAW_DIALOGUE_SCENE)
 }
 
-/// `loc_00eb9`: back from the palace's plan to the room: one head again,
+/// `loc_00eb9`: back from the mirror to the room: one head again,
 /// the clock on, bit 80h of the scene's flags, and the room redrawn by
 /// transition 4.
-pub fn leave_palace_plan(m: &mut Machine, start: u16) -> Result<(), Bail> {
+pub fn look_away_from_mirror(m: &mut Machine, start: u16) -> Result<(), Bail> {
     entered(start, 0x0eb9)?;
     let mut c = Ctx::new(m);
     c.run(start, 3)?;

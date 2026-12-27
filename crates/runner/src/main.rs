@@ -1073,7 +1073,8 @@ fn main() -> ExitCode {
         callall::run(&mut m, MAIN_LOOP, &entries, args.call_each, args.call_ms * 1_000_000);
     }
     if !args.call_with.is_empty() {
-        callall::run_with(&mut m, MAIN_LOOP, &args.call_with, args.call_ms * 1_000_000);
+        let out = std::env::var_os("NO_PNG").is_none().then_some(args.out.as_path());
+        callall::run_with(&mut m, MAIN_LOOP, &args.call_with, args.call_ms * 1_000_000, out);
     }
     if let (Some(dir), Some(tr)) = (&args.rooms, &tracker) {
         rooms::capture(&mut m, dir, tr.clone());
