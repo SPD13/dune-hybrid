@@ -1741,7 +1741,8 @@ DS:4880h, the latitude table, its rows' base). The map's cells are
 read and written as states from the save's packed block (`World::cell`:
 the rules look at bits 4..5 alone).
 
-**Not modelled, by name** (`world::nm`): a case the rules don't cover
+**Not modelled, by name** (`world::nm`; what is left today: "The whole
+game"): a case the rules don't cover
 yet returns `None` with its reason; the runner prints `native not
 modelled: PIECE: WHY N`, so the next rule to write is the one most
 checks wait on. Left in run k: the place's forces measured and a troop
@@ -1890,8 +1891,8 @@ and sky given back, the clock started). The scripts are game data in the
 code segment: the world carries that region (`World::code`, CS:1200h,
 500h bytes, from the machine or the EXE). The simulator plays a sequence
 at once after the step that started it (the player clicking through).
-Not modelled: ops 12h (a transition into a scene), 14h and 16h (the
-ending and the credits), op 8.
+Not modelled then: ops 12h (a transition into a scene), 14h and 16h (the
+ending and the credits), op 8; all since written.
 
 The original's `loc_01707` gives up to the interpreter at each call, so
 its check is deferred (`world::deferrable`): the rules' world is kept
@@ -1920,7 +1921,8 @@ modelled.
 The game's end due ([46D9h], played by the main loop, `loc_00d8e`)
 stops the simulation. Every value goes through the same screen (the
 sentence BAh + it, the date set to day 365, nothing restoring it), so
-[46D9h] is the ending, not a call: 2 lost in the desert (`loc_04182`'s
+[46D9h] is the ending, not a call: 3 dead of the Water of Life
+(`loc_02ccf`, a charisma below 64h), 2 lost in the desert (`loc_04182`'s
 countdown on the way), 4 caught arriving at a place with Harkonnen
 troops and none of your attackers (`loc_0503c`), 6 the player's place
 fallen (`loc_074b6`, `loc_01bec`), 7 the Emperor's (a demand four days
@@ -2201,10 +2203,148 @@ instruction count on; diff a plain run with a `--rec on` one),
 `STATE_FROM=SECONDS` with a small `--shot-every` and `NO_PNG=1`,
 `STATE_DUMP=1`.
 
+## The whole game (2026-12-27)
+
+Until now no save went past day 23, so the late game (the attacks, the
+endings, the last scenes) was only reached by the harness's random
+calls, if at all. dune-remake's autoplay
+(`tools/autoplay/walkthrough.py`, its `docs/walkthrough.md`) now plays
+the game from the boot to the credits by input alone, 39 days, and
+leaves for each of its 68 steps a snapshot of the machine and the
+inputs that led there. `tools/lift/walk.py MODE` replays them here,
+each step from the snapshot before it to its own, which the machine must
+equal at the end: registers, all of memory, instruction count. The
+steps run side by side, so the 21,924 s of game take about four minutes.
+
+| MODE | What it does |
+|---|---|
+| `plain` | The interpreter alone: the recording holds on this machine. |
+| `cov` | What the whole game runs (`cov-walk.txt`, merged into the lift's coverage). |
+| `on`, `inplace` | The Rust code plays, the second with interrupts in place. |
+| `shadow` | Every port's calls against the original (12 of each a step). |
+| `native` | The native rules at every call. |
+| `ported` | As `inplace`, with the live check below, and `unported.txt`: the instructions the game runs that no hand port accounts for. |
+| `noint` | `--rec native` with the runner built without the interpreter. |
+| `find` | For a step that differs: the moment the state parts from plain emulation's, narrowed in rounds, then the shadow check around it. |
+
+Results (2026-12-27, all 68 steps):
+
+| Check | Result |
+|---|---|
+| `ported` (in place, the live check on) | Every step equal, no difference on the way. Of 7,332 stretches run, 7,294 were compared with the original; the 38 others (in the decompression, the map's cell loops, the timer's calibration and the allocator; `unchecked.txt`) rest on the steps' ends. |
+| The code the game runs | 16,805 instructions of seg000, 16,729 in hand ports; the other 76 are the start-up after the timer's calibration, and stretches counted at another address. |
+| `native`, in place | 248,267 calls checked, all equal; 199 not compared (190 where the port gave up to the interpreter, 8 phrases left before their last page, 1 with a time step inside). |
+| `native` | 243,952 checked, all equal; 4,398 not compared, most of them covered in place. |
+| `noint` (no interpreter in the program) | Every step plays to its end. See below. |
+
+**Without the interpreter.** Interrupts come at the ends of the generated
+blocks there, so the runs end some instructions off. 31 steps end equal
+all the same, 33 with equal memory a few instructions on or back, 4 with
+other memory (25, 30, 35, 72). That is the game, not the code: plain
+emulation with its speed off by 1 in 25,000 parts from the recording in
+each of the eight steps tried, step 35 by as much (309,117 bytes; 309,029
+without the interpreter). `--whole` plays all the inputs in one game; it
+is no proof for `noint`, since the recorded clicks stop fitting once the
+game has parted (one run ended at 10,347 s, the game left for DOS), but
+it goes where the recording never does. It found the one place without
+Rust code, 401Fh: the picture after Paul, lost in the desert, is brought
+back (3723h). The address is a number put in BP for a routine that calls
+BP; `listing_leaders.py` now finds these.
+
+**The silent driver.** The walk's games name no sound card, and the game
+then loads the same small driver, which does nothing, for the music and
+for the sound. It had never been lifted: the suite's and the soak's games
+name both cards (`ADP220 SBP2227`). A slot of the game's can now have
+several lifted drivers (`dune_gen::drivers`), told apart by their code.
+
+**What the walk never reaches** was called with chosen inputs instead
+(`--call-with`, the state after the call from `STATE_HASH=1`), played
+plain, with `--rec on` and in place: the desert's rescue, the Water of
+Life at both charismas, the way out of the mirror, the menus' last
+handlers, `5FB0h`: 16 calls, each equal in all three.
+
+What the late game took:
+
+- **The attack** (`hand/attack.rs`: troop job 6, 739Eh), **the scenes'
+  steps** (`hand/scene_steps.rs`: the table at CS:1475h, a script's byte
+  by byte), **the end** (`hand/ending.rs`: the last script's pictures,
+  their fades, the credits), **the orders** (`hand/orders.rs`: the troop's
+  menu, its jobs, its equipment, its moves, the clicks on the map) and
+  **the communicator's messages** (`hand/comm.rs`). The keyboard's
+  interrupt handler (`irq::keyboard_callback`, EFE7h) is a port now too.
+- **The menus' handlers.** A click on a menu's entry jumps to its handler
+  through a register (D451h), so no direct call names them, and many
+  were still generated: the talk with each character, asking one to come
+  or stay, the flight skipped to its end, waiting for the evening.
+- **[46D9h] is how the game has ended** (`g::GAME_ENDING`), not a caller on
+  the communicator, as the ports had it. The walk shows the screen it
+  opens to be the game over's (`show_game_over`, 0D8Eh). Ending 3 is new:
+  dead of the Water of Life, when Stilgar's offer is taken with a charisma
+  below 64h (`water_of_life`, 2CCFh).
+
+What went wrong on the way, and the rule each gives:
+
+- **A word an interrupt writes, read in mid-stretch** (the tick [0CE7Ah],
+  the BIOS clock, the video's buffers while it reads ahead): in place, the
+  interrupt due later in the stretch has not come yet, so the value is
+  the right one only if the read is the stretch's last instruction. Such
+  stretches are split there.
+- **Equal at the end does not mean equal on the way.** The main loop waits
+  for the next tick, and the wait takes up a few instructions too many or
+  too few: a port with a wrong count can play the whole game to the same
+  end. And the shadow check gives up at a wait the interrupts end, so
+  what a port does after one was only ever checked by such ends. Most of
+  the menus' handlers are of this kind (they show a phrase, then go on).
+  `REC_LIVE=N` closes the hole: while a port plays the game, the original
+  is stepped beside it, over the first N runs of each stretch, on a scratch
+  CPU with its writes kept aside; at the port's next boundary CS:IP, the
+  registers and flags read later, and what was written must be the
+  original's (`Machine::live_check`). Put to the proof with a count wrong
+  by two (`order_move`, found by a shadow run with a long budget): the
+  step still ended equal, and the check named the stretch.
+- **`repne scasw` counts an instruction for each word it looks at.** One
+  port counted the instruction alone (964Fh, "come with me"). `on` played
+  the whole game equal all the same; `inplace` ended 24 steps one or two
+  instructions off, and `find` led to the address.
+- **A handler nothing reaches is assumed to have all its flags read, and
+  so is all it calls.** Registering one (931Fh) took 250 routines out of
+  the flags table. Its site belongs in `flags_used.py`'s list of call
+  tables.
+
+
+**The native rules' check, rewritten.** The rules used to run before the
+original, on the world as it stood, with the display's random draws fed
+at the end. Over the whole game that gave false differences. Now the
+world is kept, the original runs, and the rules run on the kept world
+afterwards (`world::Pending`), with what the display did meanwhile known:
+
+- Each random draw the display makes (the blinking, the text box, the
+  voice's lips) is logged with the seed before and after it, and the rules'
+  own draws take it exactly where the seed stands there
+  (`World::rand` and its like).
+- A phrase the player clicks away before its last page is compared at the
+  page it had reached, and said so in the count.
+- What only the display uses is left out by name (`DISPLAY_BYTES`): the
+  head's step, the line's state bits, the map mode's bit 40h, the sky.
+
+It showed rules wrong or missing, since written: the room drawn on
+the way into and out of a story sequence and after a shipment (its
+visitors placed, the dialogue reset), the ending's steps 12h and 14h, a
+new line clearing the phrase to go on with, and the regions unmarked
+(`loc_05584`). The simulator still leaves those marks waiting: the
+region table is a resource (3Ah), not in its world.
+
+**Still not modelled**, and not reached by the won game: arriving at a
+Harkonnen place by night (the attack from outside), the scene shown on
+the way of a travel, the Harkonnen leader's talk button, a third in the
+party's gauge. The other reasons a rule gives up (`world::nm`) are guards
+against broken tables.
+
 ## What is left of the exact ports
 
-- `loc_01566` and `loc_0491c`: ported, but no run reaches them, so they
-  stay out of the table.
+- `loc_01566`: ported, but no run reaches it, so it stays out of the
+  table. (`loc_0491c` is in it since the whole game reached it, in steps
+  22 and 24.)
 - `map_click_pick` (81ECh, the map's click handler set through a
   register): in the table, but never compared. Of the suite's games only
   day13 reaches it (4 times, 2 sampled), and eight more seeds from that

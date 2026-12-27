@@ -394,7 +394,7 @@ get one call whose garbage state makes the original rewrite its own code
 Without that batch's ports (back to 1,115 routines) they pass; the
 circle ports alone (which do write code) are not the cause.
 
-### 6. The drivers, lifted: `generated_{vga,music,sound}.rs`
+### 6. The drivers, lifted: `generated_{vga,music,sound,silent}.rs`
 
 The game loads its drivers from DUNE.DAT into memory it allocates; the
 listing does not have them. Under `--rec on`, after the seg000 routines,
@@ -488,7 +488,9 @@ dune-run ... --rec native
 x86 interpreter: every use goes through `Machine::cpu_step`. Built without
 it, `Cpu::step` is never instantiated (it is generic over the bus), so the
 interpreter is not in the binary; only `--rec native` runs, and code with
-no Rust version stops the machine: `exit: Unlifted at CS:IP`. `dune-rec`
+no Rust version stops the machine: `exit: Unlifted at CS:IP`. The whole
+won game runs this way (2026-12-27, `walk.py noint`: all 68 steps to their
+end; `readable-port-plan.md`, "The whole game"). `dune-rec`
 takes `pc` without default features, so it cannot turn it back on.
 
 What made it possible, beyond the sections above:
@@ -612,14 +614,20 @@ graphics driver call, room captures) byte-identical, speed within 3%
 
 ## Next steps
 
+**Where it stands (2026-12-27):** a won game, from the boot to the
+credits, plays in Rust bit-equal to the original, all but 76 of the
+16,805 instructions of the game's code it runs in hand ports, and runs
+without the interpreter. See
+`readable-port-plan.md`, "The whole game".
+
 1. **More readable ports**, the main work from here: name the data segment
    (globals and the record layouts: locations, troops, the dialogue
    scripts) and port routine by routine, leaves first. Shadow mode plus
    `--call-each` is the oracle, so this can run as a loop: rewrite, check,
    keep only what stays equal.
-2. **Coverage of the rest** (the 20% of instructions never run): milestone
-   saves, and harness states deeper in the game (the endings: `chankiss`
-   etc.).
+2. **Coverage of the rest**: the won game now covers the endings and the
+   late game (`cov-walk.txt`). What no game reaches is called with chosen
+   inputs (`--call-with`, `STATE_HASH=1`), plain against `--rec on`.
 3. **The soak loop** (section 7): more seeds, longer games, other ladder
    steps, until rounds come back clean. `tools/lift/soak.sh check`,
    `merge.sh`, `lift.sh`; one game at a time.

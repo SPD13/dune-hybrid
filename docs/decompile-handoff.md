@@ -1,8 +1,52 @@
-# Decompile handoff: making the interpreter-free build reliable
+# Decompile handoff
 
-State on 2026-11-12. Updated after the interpreter-free build passed its rounds and the validation. Read this first, then
+State on 2026-12-27. Read this first, then
+[readable-port-plan.md](readable-port-plan.md), "The whole game", and
 [decompile.md](decompile.md) (the pipeline; section 7 is the build without
 the interpreter).
+
+## Where it stands (2026-12-27)
+
+dune-remake's autoplay wins the game from the boot to the credits (39
+days, 68 steps). `tools/lift/walk.py` replays it here, and:
+
+- **The exact ports:** every step ends bit-equal to the original, with
+  interrupts at the generated code's boundaries and in place. All but 76
+  of the 16,805 instructions the game runs are in hand ports.
+- **The native rules:** equal to the original at every call compared.
+- **Without the interpreter:** every step plays to its end.
+
+```sh
+python tools/lift/walk.py ported --jobs 4   # the ports in place, compared with the original as they run (~13 min)
+python tools/lift/walk.py native --jobs 6   # the native rules (REC_INPLACE=1 --tag native-ip: also after waits)
+python tools/lift/walk.py noint --jobs 6    # without the interpreter (~3 min)
+tools/lift/suite.sh check                   # seven games against plain emulation; again with REC_INPLACE=1 (1.5 + 2.5 min)
+```
+
+Run these after any change to a port: both suites, and `ported` or
+`native` over the steps it touches (`--steps 24,71..72`).
+
+New since the text below:
+
+| What | Where |
+|---|---|
+| The generated code is compiled apart | `crates/dune-gen` (about 4 min after a relift; the hand ports alone take 25 s). |
+| `REC_LIVE=N` | `--rec on`: the original is stepped beside the first N runs of each stretch, also after waits, where the shadow check gives up. |
+| `REC_PORTCOV=FILE` | The instructions the hand ports account for. |
+| `REC_STRETCHES=N` | The shadow check's own look at each stretch. |
+| `LIFT_ONLY=1` | `lift.sh` without the runners' builds. |
+| `--call-with ENTRY:REG=hex:[addr]=hex` | One routine with chosen inputs; the screen it leaves goes to `--out`, the state's hash with `STATE_HASH=1`. |
+| `drivers/silent/silent.bin` | The driver the game loads for music and sound when no card is named; lifted too. |
+
+**Open, all optional:** the few native rules the won game never needs
+(listed in the plan); the simulator's unmarking of regions (needs resource
+3Ah); the autoplay itself on this runner (it needs dune-remake's
+`--control` mode, which reads the screen through the HD presenter).
+
+---
+
+*From here on: the state on 2026-11-12, when the interpreter-free build
+passed its rounds. The pipeline, the scripts and the lessons still hold.*
 
 ## Where things are
 
@@ -199,8 +243,8 @@ twice per lift.
      `REC_BUDGET` raised, and from the test saves (`--save`, `load:1`;
      Day 10, 13 and 23). Two port bugs found that way: `play_chapter_video` counted
      one instruction too many, and `loc_0a25b` skipped the stack write of
-     `push ds; pop es`. `loc_01566` and `loc_0491c` stay out (no run
-     reaches them).
+     `push ds; pop es`. `loc_01566` stays out (no run reaches it);
+     `loc_0491c` is in since 2026-12-27.
    - Indirect calls: the listing writes `call word ptr [x]` for far calls
      too. Take the generated code's comment (`call far dword ptr`) as the
      truth: far calls go through `interp`.
