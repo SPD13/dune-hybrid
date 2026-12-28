@@ -243,8 +243,8 @@ twice per lift.
      `REC_BUDGET` raised, and from the test saves (`--save`, `load:1`;
      Day 10, 13 and 23). Two port bugs found that way: `play_chapter_video` counted
      one instruction too many, and `loc_0a25b` skipped the stack write of
-     `push ds; pop es`. `loc_01566` stays out (no run reaches it);
-     `loc_0491c` is in since 2026-12-27.
+     `push ds; pop es`. `loc_01566` and `loc_0491c` stayed out
+     then (no run reached them); both are in since the whole game.
    - Indirect calls: the listing writes `call word ptr [x]` for far calls
      too. Take the generated code's comment (`call far dword ptr`) as the
      truth: far calls go through `interp`.

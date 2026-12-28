@@ -357,8 +357,9 @@ calls in which a port ran all of its own code (it returned without a
 bail, or got to its `ret` or final jump). A jump to code that is no
 routine's entry resumes the generated code there (its block leader)
 rather than bailing. A port no run has checked to completion stays out of the table
-(`loc_01566` and `loc_0491c`, which no run reaches, and a dozen others:
-the Emperor's demand, some scenes and video steps). Videos and scenes that run for seconds
+(at the time `loc_01566` and `loc_0491c`, both since reached by the whole
+won game, and a dozen others: the Emperor's demand, some scenes and video
+steps). Videos and scenes that run for seconds
 are checked in real play with `REC_ONLY` (only those entries),
 `REC_BUDGET=3000000000 REC_EVENTS=50000000` (the longest call checked,
 and the events kept for it), and from saves at other points of the game

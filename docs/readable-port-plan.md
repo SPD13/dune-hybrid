@@ -2342,9 +2342,9 @@ against broken tables.
 
 ## What is left of the exact ports
 
-- `loc_01566`: ported, but no run reaches it, so it stays out of the
-  table. (`loc_0491c` is in it since the whole game reached it, in steps
-  22 and 24.)
+- `loc_01566` and `loc_0491c`, long out of the table because no run
+  reached them, are in it: the whole game does (the ending's fades, step
+  72; steps 22 and 24).
 - `map_click_pick` (81ECh, the map's click handler set through a
   register): in the table, but never compared. Of the suite's games only
   day13 reaches it (4 times, 2 sampled), and eight more seeds from that
