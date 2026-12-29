@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="290" viewBox="0 0 1000 290" role="img" aria-label="Warning: this project is out of date. A new, full remake is available on dune.spd13.us">
+  <defs>
+    <linearGradient id="r" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e5242f"/>
+      <stop offset="1" stop-color="#a80f19"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="994" height="284" rx="18" fill="url(#r)" stroke="#ff8a8a" stroke-width="4"/>
+  <g font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle">
+    <path d="M118 36 L158 104 L78 104 Z" fill="#ffffff" stroke="#ffffff" stroke-width="8" stroke-linejoin="round"/>
+    <text x="118" y="99" font-size="54" fill="#c3141f">!</text>
+    <text x="545" y="92" font-size="55" fill="#ffffff" textLength="720" lengthAdjust="spacingAndGlyphs">THIS PROJECT IS OUT OF DATE</text>
+    <text x="500" y="158" font-size="38" fill="#ffffff">A new, full remake is available:</text>
+    <rect x="240" y="184" width="520" height="80" rx="14" fill="#ffffff"/>
+    <text x="500" y="239" font-size="46" fill="#a80f19">dune.spd13.us  ▸</text>
+  </g>
+</svg>

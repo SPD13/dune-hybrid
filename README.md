@@ -1,6 +1,13 @@
+<p align="center"><a href="https://dune.spd13.us/" title="Open the new Dune Remake"><img src="docs/remake-banner.svg" alt="Warning: this project is out of date. A new, full remake is available on dune.spd13.us" width="100%"></a></p>
+
+> [!CAUTION]
+> **This project is out of date.** A new, full remake of the game is available: **play it at <https://dune.spd13.us/>**.
+>
+> Dune Hybrid, described below, stays available at its new address, <https://spd13.github.io/dune-hybrid/>. If you played it at `dune.spd13.us`, your game files and saves are still in your browser at that address, where the remake uses them. They do not appear at Dune Hybrid's new address.
+
 # Dune Hybrid
 
-<p align="center"><a href="https://dune.spd13.us/" title="Play Dune in your browser (Ctrl/Cmd-click for a new tab)"><img src="docs/play-button.svg" alt="Play here" width="240" height="56"></a></p>
+<p align="center"><a href="https://spd13.github.io/dune-hybrid/" title="Play Dune Hybrid in your browser (Ctrl/Cmd-click for a new tab)"><img src="docs/play-button.svg" alt="Play Dune Hybrid here" width="240" height="56"></a></p>
 
 <p align="center"><a href="https://youtu.be/bE2sI6oz3kw" title="Watch the trailer on YouTube"><img src="https://img.youtube.com/vi/bE2sI6oz3kw/maxresdefault.jpg" alt="Dune Hybrid trailer: the original game, the HD art pack, real-time filters" width="640"></a><br><a href="https://youtu.be/bE2sI6oz3kw">▶ Watch the trailer</a> (1 min 14 s)</p>
 
@@ -79,7 +86,7 @@ Options:
 
 ### 2. Open the app
 
-Open **<https://dune.spd13.us/>** (the app is static: it runs entirely in your browser), or run it yourself (see [Building and running it yourself](#building-and-running-it-yourself)).
+Open **<https://spd13.github.io/dune-hybrid/>** (the app is static: it runs entirely in your browser), or run it yourself (see [Building and running it yourself](#building-and-running-it-yourself)).
 
 ### 3. Import the files (once)
 
@@ -601,7 +608,7 @@ cargo test -p pc --release -- --ignored graphics_recorder
 cd tests-data
 git clone --depth 1 --filter=blob:none --sparse https://github.com/SingleStepTests/80286.git ss286
 (cd ss286 && git sparse-checkout set v1_real_mode)
-curl -O https://raw.githubusercontent.com/SingleStepTests/80286/main/tools/moo2json.py
+curl -O https://raw.githubusercontent.com/dbalsom/moo/main/python/moo2json.py
 python3 ../tools/sst-compact.py
 cd .. && cargo test -p cpu --release -- --ignored single_step
 ```
